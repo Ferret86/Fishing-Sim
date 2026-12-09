@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fishing Sim – Der Steg</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/build/three.module.js", "three/addons/": "/vendor/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="vignette"></div>
+
+<div id="menu" class="overlay">
+  <div class="panel menu-card">
+    <div class="logo">🎣</div>
+    <h1>Fishing Sim</h1>
+    <p class="sub">Der Steg · Mehrspieler-Angeln</p>
+    <label>Dein Name<input id="nameIn" maxlength="16" placeholder="Angler" autocomplete="off"></label>
+    <label>Deine Farbe</label><div id="colors"></div>
+    <button id="playBtn" class="btn big">Los geht's</button>
+    <div id="menuStatus" class="muted"></div>
+    <ul class="tips">
+      <li><b>WASD</b> laufen · <b>Shift</b> rennen · <b>Maus</b> umsehen</li>
+      <li><b>Linke Maustaste / Leertaste</b> gedrückt halten = Wurfkraft, loslassen = auswerfen</li>
+      <li>Beißt etwas an (<b>!</b>), sofort klicken – dann den grünen Bereich auf dem Fisch halten</li>
+      <li><b>E</b> am Fischmarkt: verkaufen &amp; Ausrüstung · <b>L</b> Lexikon · <b>Tab</b> Spielerliste · <b>Enter</b> Chat · <b>G</b> Grafik</li>
+    </ul>
+  </div>
+</div>
+
+<div id="hud" class="hidden">
+  <div id="stats" class="panel">
+    <div class="money">💰 <span id="money">0</span></div>
+    <div class="small">🪣 <span id="bucket">0/8</span> · 🌊 Tiefe <span id="depth">–</span></div>
+  </div>
+  <div id="topRight">
+    <div id="clock" class="panel small">☀️ 12:00</div>
+    <div id="online" class="panel small">👥 1</div>
+  </div>
+  <div id="feed"></div>
+  <div id="crosshair"></div>
+  <div id="hint"></div>
+  <div id="powerWrap"><div id="power"><div id="powerFill"></div></div><div id="powerTxt"></div></div>
+  <div id="reel" class="hidden">
+    <div id="reelTrack"><div id="reelZone"></div><div id="reelFish">🐟</div></div>
+    <div id="reelProg"><div id="reelProgFill"></div></div>
+  </div>
+  <div id="bite" class="hidden">!</div>
+  <div id="catchCard" class="panel hidden"></div>
+  <div id="toasts"></div>
+  <div id="chat">
+    <div id="chatLog"></div>
+    <input id="chatIn" maxlength="140" placeholder="Enter zum Chatten…" autocomplete="off">
+  </div>
+  <div id="board" class="panel hidden"></div>
+  <div id="lockHint" class="panel small hidden">Klicke ins Bild, um die Maus einzufangen</div>
+</div>
+
+<div id="modal" class="overlay hidden">
+  <div class="panel modal-card">
+    <div class="modal-head"><div id="modalTabs"></div><button id="modalClose" class="btn small">✕ Schließen</button></div>
+    <div id="modalBody"></div>
+  </div>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

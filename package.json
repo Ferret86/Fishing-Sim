@@ -1,0 +1,9 @@
+{
+  "name": "fishing-sim",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Multiplayer-Angelsimulation im Browser (Three.js + WebSocket)",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "three": "^0.170.0", "ws": "^8.18.0" }
+}
