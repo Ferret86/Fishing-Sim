@@ -450,7 +450,7 @@ function run(world, net, snd, online) {
     if (fs.state === 'waiting' || fs.state === 'reeling' || fs.state === 'bite') $('depth').textContent = fs.depth.toFixed(0) + ' m';
   }
   function bobPlace(t, dip) {
-    const x = fs.land.x, z = fs.land.z; bobber.position.set(x, world.waveH(x, z) + 0.03 + dip, z); bobber.rotation.z = Math.sin(t * 1.7) * 0.1; bobber.rotation.x = Math.cos(t * 1.3) * 0.1;
+    const x = fs.land.x, z = fs.land.z; bobber.position.set(x, world.waveH(x, z) + 0.03 + dip, z); bobber.scale.setScalar(clamp(1 + Math.hypot(x - me.x, z - me.z) * 0.05, 1, 4.5)); bobber.rotation.z = Math.sin(t * 1.7) * 0.1; bobber.rotation.x = Math.cos(t * 1.3) * 0.1;
   }
 
   /* ====================== Bewegung & Kamera ====================== */
@@ -510,7 +510,7 @@ function run(world, net, snd, online) {
       r.av.update(dt, moving);
       if (r.fs >= 2) {
         r.av.tipWorld(tmp); r.bb.visible = true;
-        const dip = r.fs === 3 ? -0.1 : 0; r.bb.position.set(r.bx, world.waveH(r.bx, r.bz) + 0.03 + dip, r.bz);
+        const dip = r.fs === 3 ? -0.1 : 0; r.bb.position.set(r.bx, world.waveH(r.bx, r.bz) + 0.03 + dip, r.bz); r.bb.scale.setScalar(clamp(1 + Math.hypot(r.bx - camera.position.x, r.bz - camera.position.z) * 0.04, 1, 4.5));
         r.ln.set(tmp, r.bb.position, r.fs === 3 ? 0.03 : 0.3);
       } else { r.bb.visible = false; r.ln.hide(); }
     }

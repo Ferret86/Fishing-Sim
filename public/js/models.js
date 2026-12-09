@@ -182,8 +182,8 @@ const UP = new THREE.Vector3(0, 1, 0);
 export class FishingLine {
   constructor(scene, n = 18) {
     this.n = n;
-    const g = new THREE.CylinderGeometry(0.0065, 0.0065, 1, 4, 1, true); g.translate(0, 0.5, 0);
-    this.mesh = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ color: 0xe9f4ff, transparent: true, opacity: 0.8, fog: true }), n);
+    const g = new THREE.CylinderGeometry(0.012, 0.012, 1, 4, 1, true); g.translate(0, 0.5, 0);
+    this.mesh = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ color: 0xe9f4ff, transparent: true, opacity: 0.9, fog: true }), n);
     this.mesh.frustumCulled = false; this.mesh.visible = false;
     scene.add(this.mesh);
     this._a = new THREE.Vector3(); this._b = new THREE.Vector3(); this._d = new THREE.Vector3(); this._q = new THREE.Quaternion(); this._m = new THREE.Matrix4(); this._s = new THREE.Vector3();
