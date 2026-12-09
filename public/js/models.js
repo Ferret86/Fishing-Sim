@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { fishFromAsset, propFromAsset, hasModel } from './assets.js';
 
 /* ---------- Fisch-Meshes ---------- */
 const geoCache = new Map();
@@ -24,6 +25,11 @@ function gradientBody(def) {
 export function makeFishMesh(def) {
   const g = new THREE.Group();
   const kind = def.kind || 'fish';
+  if (kind === 'boot' || kind === 'can' || kind === 'chest') {
+    const p = propFromAsset(kind, kind === 'can' ? 1.8 : kind === 'chest' ? 1.0 : 1.0);
+    if (p) { p.userData.size = kind === 'boot' ? 0.5 : kind === 'can' ? 0.4 : 0.8; if (def.glow && kind === 'chest') p.traverse((o) => { if (o.isMesh) { o.material = o.material.clone(); o.material.emissive = new THREE.Color(0x553a00); o.material.emissiveIntensity = 0.5; } }); return p; }
+  }
+  if (kind !== 'boot' && kind !== 'can' && kind !== 'chest') { const f = fishFromAsset(def); if (f) return f; }
   const m = (k, fn) => { if (!matCache.has(k)) matCache.set(k, fn()); return matCache.get(k); };
 
   if (kind === 'boot') {
@@ -209,6 +215,8 @@ export class FishingLine {
 
 /* ---------- Schwimmer ---------- */
 export function makeBobber() {
+  const pb = propFromAsset('bobber', 3.2);
+  if (pb) return pb;
   const g = new THREE.Group();
   const red = new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xff3b2f, roughness: 0.35, emissive: 0x330500 }));
   const white = new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xf5f5f5, roughness: 0.35 }));

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createWorld } from './world.js';
 import { Avatar, FishingLine, makeBobber, makeFishMesh } from './models.js';
 import { Net } from './net.js';
+import { loadAssets, tickAssets } from './assets.js';
 import { Sound } from './audio.js';
 import {
   FISH, FISH_BY_ID, RARITIES, UPGRADES, UPGRADE_KEYS, DEFAULT_LEVELS, DAY_LENGTH, DOCK, MARKET,
@@ -41,6 +42,8 @@ async function start() {
   $('playBtn').disabled = true; $('menuStatus').textContent = 'Verbinde…';
   const snd = new Sound(); snd.start();
   const net = new Net();
+  $('menuStatus').textContent = 'Lade Modelle…';
+  await loadAssets();
   const world = createWorld($('gl'));
   const ok = await net.connect({ name: save.name, color: save.color, rod: save.lv.rod });
   $('menuStatus').textContent = ok ? '' : 'Offline-Modus (kein Server erreichbar)';
@@ -525,7 +528,7 @@ function run(world, net, snd, online) {
     fireHeld = mouseFire || spaceFire;
     world.setTime(phaseNow());
     updateMovement(dt); updateFishing(dt, t); updateCamera(dt, t); updateAmbient(t, dt); updateRemotes(dt, t);
-    world.update(dt, { x: me.x, z: me.z });
+    tickAssets(t); world.update(dt, { x: me.x, z: me.z });
     firePressed = false;
     snd.setNight(world.state.night);
     // Netzwerk 10 Hz

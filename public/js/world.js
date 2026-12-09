@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { hasModel, meshParts, cloneModel, propFromAsset } from './assets.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -362,12 +363,42 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
   }
   const avoid = (x, z) => Math.abs(x) < 9 && z > -40 || (Math.abs(x - MARKET.x) < 5 && Math.abs(z - MARKET.z) < 5);
   let placed = 0;
+  const palmSpots = [];
   for (let tries = 0; tries < 800 && placed < 42; tries++) {
     const x = rnd(-160, 160), z = rnd(-70, -20), i = shoreZ(x) - z, h = terrainH(x, z);
     if (i < 3.5 || i > 30 || avoid(x, z)) continue;
-    palm(x, z, rnd(0.8, 1.3)); placed++;
+    if (hasModel('palm')) palmSpots.push([x, z, rnd(0.8, 1.3), rnd(0, 6.28)]); else palm(x, z, rnd(0.8, 1.3));
+    placed++;
   }
-  { // Felsen
+  if (palmSpots.length) { // GLB-Palmen als Instanzen (1 Drawcall je Teilmesh)
+    const d = new THREE.Object3D();
+    for (const part of meshParts('palm')) {
+      const im = new THREE.InstancedMesh(part.geometry, part.material, palmSpots.length); im.castShadow = true; im.receiveShadow = true;
+      palmSpots.forEach(([x, z, s, ry], i) => {
+        d.position.set(x, terrainH(x, z) - 0.1, z); d.rotation.set(0, ry, 0); d.scale.setScalar(s); d.updateMatrix();
+        im.setMatrixAt(i, d.matrix.clone().multiply(part.matrix));
+      });
+      im.frustumCulled = false; worldGroup.add(im);
+    }
+  }
+  const rockKeys = ['rockA', 'rockB', 'rockC'].filter(hasModel);
+  if (rockKeys.length) { // Felsen aus Blender-Modellen (Instanzen)
+    const spots = rockKeys.map(() => []);
+    for (let k = 0; k < 90; k++) {
+      const x = rnd(-170, 170), z = rnd(-120, 10), h = terrainH(x, z);
+      if (Math.abs(x) < 7 && z > -40 || h < -3.5 || h > 14) continue;
+      spots[k % rockKeys.length].push([x, h - 0.1, z, rnd(0, 6.28), rnd(0.6, 2.0) * (k % 3 === 2 ? 0.6 : 1)]);
+    }
+    const d = new THREE.Object3D();
+    rockKeys.forEach((key, ki) => {
+      if (!spots[ki].length) return;
+      for (const part of meshParts(key)) {
+        const im = new THREE.InstancedMesh(part.geometry, part.material, spots[ki].length); im.castShadow = im.receiveShadow = true;
+        spots[ki].forEach(([x, y, z, ry, sc], i) => { d.position.set(x, y, z); d.rotation.set(0, ry, 0); d.scale.set(sc, sc * rnd(0.8, 1.1), sc); d.updateMatrix(); im.setMatrixAt(i, d.matrix.clone().multiply(part.matrix)); });
+        im.frustumCulled = false; worldGroup.add(im);
+      }
+    });
+  } else { // Felsen (Fallback)
     const rockMat = new THREE.MeshStandardMaterial({ color: 0x77736b, roughness: 0.95, flatShading: true });
     for (let k = 0; k < 70; k++) {
       const x = rnd(-170, 170), z = rnd(-120, 10), h = terrainH(x, z);
@@ -483,7 +514,13 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
 
   /* ---- Boot am Steg ---- */
   const boat = new THREE.Group();
-  {
+  const boatGLB = propFromAsset('boat', 1.15);
+  if (boatGLB) {
+    boat.add(boatGLB);
+    const wrap = new THREE.Group(); wrap.add(boat); boat.position.set(0, 0, 0);
+    worldGroup.add(wrap); boat.userData.wrap = wrap; wrap.position.set(-4.0, 0, 3);
+    boat.userData.base = new THREE.Vector3(-4.0, 0.15, 3);
+  } else {
     const sh = new THREE.Shape(); sh.moveTo(-2.4, 0.6); sh.lineTo(-2.0, -0.35); sh.lineTo(1.7, -0.35); sh.lineTo(2.9, 0.65); sh.lineTo(-2.4, 0.6);
     const hg = new THREE.ExtrudeGeometry(sh, { depth: 1.5, bevelEnabled: true, bevelSize: 0.08, bevelThickness: 0.08, bevelSegments: 2 }); hg.translate(0, 0, -0.75);
     const hull = new THREE.Mesh(hg, new THREE.MeshStandardMaterial({ color: 0x2b5d8a, roughness: 0.45 })); hull.castShadow = true;

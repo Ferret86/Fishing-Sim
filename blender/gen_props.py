@@ -481,7 +481,7 @@ def SM_Chest():
 
 
 # ====================================================================== NATUR
-def blob_rock(name, seed, size, flat=0.7, mat=None, sub=5, rough=0.35):
+def blob_rock(name, seed, size, flat=0.7, mat=None, sub=4, rough=0.35):
     random.seed(seed)
     o = prim('ico', name, mat, r=size, sub=sub, smooth=True)
     me = o.data

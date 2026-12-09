@@ -17,3 +17,13 @@ Ausgabe: `../assets/models/*.glb` (+ `_LOD1/_LOD2`), `../assets/fbx/*.fbx`, Vors
 - Namen: `SM_` StaticMesh, `UCX_<Name>` Kollisionsboxen (Unreal-konform; Unity/Godot: als Collider nutzen).
 - Materialien: Principled BSDF → glTF PBR (BaseColor, Normal, ORM-artig Rough/Metal), Alpha-Clip für Laub.
 - LODs: `_LOD1` (35 %), `_LOD2` (12 %) via Decimate.
+
+## Optimierung für das Web-Spiel
+Die Rohdaten (`assets/`, `blender/textures/`) sind groß (~600 MB) und nicht im Repo. Für das Spiel werden sie komprimiert nach `public/assets/models/`:
+
+```
+npx gltf-transform optimize assets/models/X.glb public/assets/models/X.glb \
+    --compress meshopt --texture-compress webp --texture-size 512
+```
+Ergebnis: ~14 MB gesamt (meshopt-Geometrie, WebP-Texturen 256–1024 px, Fische mit LOD2 ≈ 1,8k Tris, Felsen 1,3k Tris).
+Im Spiel (`public/js/assets.js`) werden Bäume/Felsen instanziert (1 Drawcall je Teilmesh); fehlt ein Modell, greift der prozedurale Fallback.

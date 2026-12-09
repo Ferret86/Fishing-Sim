@@ -1,3 +1,8 @@
 node_modules
 *.log
 .DS_Store
+
+# Rohdaten der Blender-Pipeline (regenerierbar, siehe blender/README.md)
+assets/
+blender/textures/
+blender/previews/
