@@ -528,7 +528,7 @@ function run(world, net, snd, online) {
     fireHeld = mouseFire || spaceFire;
     world.setTime(phaseNow());
     updateMovement(dt); updateFishing(dt, t); updateCamera(dt, t); updateAmbient(t, dt); updateRemotes(dt, t);
-    tickAssets(t); world.update(dt, { x: me.x, z: me.z });
+    tickAssets(t); world.update(dt, { x: me.x, y: me.y, z: me.z });
     firePressed = false;
     snd.setNight(world.state.night);
     // Netzwerk 10 Hz
