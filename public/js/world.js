@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { hasModel, meshParts, cloneModel, propFromAsset } from './assets.js';
+import { hasModel, meshParts, cloneModel, propFromAsset, imposters, terrainTex } from './assets.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -207,14 +207,22 @@ export function createWorld(canvas) {
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uTime = waterU.uTime; sh.uniforms.uSunI = waterU.uSunI; sh.uniforms.uLightK = waterU.uLight;
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix*vec4(transformed,1.0)).xyz;');
+      sh.uniforms.tGrass = { value: terrainTex.grass }; sh.uniforms.tRock = { value: terrainTex.rock }; sh.uniforms.tSand = { value: terrainTex.sand }; sh.uniforms.tForest = { value: terrainTex.forest };
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying vec3 vWN; varying vec3 vWt; attribute vec3 aW;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix*vec4(transformed,1.0)).xyz; vWN = normal; vWt = aW;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-varying vec3 vWPos; uniform float uTime, uSunI, uLightK;
+varying vec3 vWPos; varying vec3 vWN; varying vec3 vWt; uniform float uTime, uSunI, uLightK; uniform sampler2D tGrass, tRock, tSand, tForest;
 float th(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
 float tn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(th(i),th(i+vec2(1,0)),f.x), mix(th(i+vec2(0,1)),th(i+vec2(1,1)),f.x), f.y); }
 float caustic(vec2 p, float t){ vec2 q=p; float v=0.0; for(int i=0;i<3;i++){ q += sin(q.yx*1.6 + t*vec2(1.1,0.9) + float(i))*0.38; v += 0.5+0.5*sin(q.x*2.4+q.y*2.0); } v/=3.0; return pow(smoothstep(0.62,1.0,v),2.5); }`)
         .replace('#include <color_fragment>', `#include <color_fragment>
+{ vec2 P = vWPos.xz; vec3 N3 = abs(normalize(vWN)); N3 /= (N3.x+N3.y+N3.z);
+  vec3 gD = texture2D(tGrass, P*0.35).rgb * texture2D(tGrass, P*0.043).rgb * 2.0;
+  vec3 fD = texture2D(tForest, P*0.3).rgb * texture2D(tForest, P*0.05).rgb * 2.0;
+  vec3 sD = texture2D(tSand, P*0.5).rgb * texture2D(tSand, P*0.06).rgb * 2.0;
+  vec3 rD = (texture2D(tRock, vWPos.zy*0.16).rgb*N3.x + texture2D(tRock, vWPos.xy*0.16).rgb*N3.z + texture2D(tRock, P*0.16).rgb*N3.y) * (texture2D(tRock, P*0.021).rgb*1.6) * 1.9;
+  vec3 det = (gD*0.55 + fD*0.45)*vWt.x + rD*vWt.y + sD*vWt.z;
+  diffuseColor.rgb *= clamp(det, 0.35, 2.2); }
 { float dn = 0.82 + 0.3*tn(vWPos.xz*6.0) * (0.6+0.4*tn(vWPos.xz*23.0)) + 0.06*tn(vWPos.xz*0.35);
   diffuseColor.rgb *= dn;
   float wl = 0.55 + 0.45*sin(uTime*0.55 + vWPos.x*0.045) + 0.2*sin(uTime*1.3 + vWPos.x*0.2);
@@ -230,7 +238,7 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
     function tile(x0, x1, z0, z1, SP) {
       const sx = Math.max(1, Math.round((x1 - x0) / SP)), sz = Math.max(1, Math.round((z1 - z0) / SP));
       const g = new THREE.PlaneGeometry(x1 - x0, z1 - z0, sx, sz); g.rotateX(-Math.PI / 2); g.translate((x0 + x1) / 2, 0, (z0 + z1) / 2);
-      const pos = g.attributes.position, colors = new Float32Array(pos.count * 3), nor = new Float32Array(pos.count * 3);
+      const pos = g.attributes.position, colors = new Float32Array(pos.count * 3), nor = new Float32Array(pos.count * 3), aw = new Float32Array(pos.count * 3);
       for (let i = 0; i < pos.count; i++) {
         const x = pos.getX(i), z = pos.getZ(i), h = terrainH(x, z); pos.setY(i, h);
         const e = 0.6, dx = terrainH(x + e, z) - terrainH(x - e, z), dz = terrainH(x, z + e) - terrainH(x, z - e);
@@ -241,8 +249,10 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
         else { const inl = -waterDist(x, z); c.copy(h < 1.1 && inl < 5 ? pebble : sand).multiplyScalar(1 + n * 0.06).lerp(n > 0 ? grass : grass2, smooth(4.5 + n * 2, 8.5 + n * 2, inl)); c.lerp(rock, Math.max(smooth(44, 62, h + n * 5), smooth(0.86, 0.66, ny))); c.lerp(snow, smooth(66, 84, h + n * 6) * smooth(0.55, 0.8, ny + 0.1)); }
         c.multiplyScalar(0.92 + n * 0.1);
         colors.set([c.r, c.g, c.b], i * 3);
+        { const inl2 = -waterDist(x, z), wr = h < 0 ? 0 : Math.max(smooth(44, 62, h + n * 5), smooth(0.86, 0.66, ny)), wg = h < 0.5 ? 0 : smooth(4.5 + n * 2, 8.5 + n * 2, inl2);
+          aw.set([wg * (1 - wr), wr, (1 - wg) * (1 - wr)], i * 3); }
       }
-      g.setAttribute('color', new THREE.BufferAttribute(colors, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('aW', new THREE.BufferAttribute(aw, 3));
       const t = new THREE.Mesh(g, mat); t.receiveShadow = true; worldGroup.add(t);
     }
     const xe = [-360, -180, 0, 180, 360];
@@ -499,20 +509,20 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
     const im = new THREE.InstancedMesh(lg, new THREE.MeshStandardMaterial({ color: 0x9b8c78, roughness: 1 }), 14);
     scatter(im, 14, () => { const x = rr(-100, 100), z = rr(-45, -18); const i = inland(x, z); if (i < 0.4 || i > 4 || nearDock(x, z)) return null; return [x, z, rr(0.7, 2.0), 0.05]; });
   }
-  { // Tang/Kelp im Flachwasser (schwingt in der Strömung, sichtbar durchs Wasser)
+  if (!hasModel('kelp')) { // Tang/Kelp im Flachwasser (Fallback) (schwingt in der Strömung, sichtbar durchs Wasser)
     const kg = new THREE.PlaneGeometry(0.28, 2.4, 1, 6); kg.translate(0, 1.2, 0);
     const im = new THREE.InstancedMesh(kg, windify(new THREE.MeshStandardMaterial({ color: 0x4f6b2a, side: THREE.DoubleSide, roughness: 0.7 }), 0.35), 1400);
     scatter(im, 1400, () => { const x = rr(-60, 60), z = rr(-20, 12); const h = terrainH(x, z); if (h > -1.2 || h < -5.5 || Math.abs(x) < 2.2) return null; return [x, z, Math.min(rr(0.5, 1.3), (-h - 0.35) / 2.4), 0.12]; },
       (c) => c.setRGB(rr(0.6, 1.2), rr(0.8, 1.2), rr(0.5, 0.8)));
   }
-  { // Büsche
+  if (!hasModel('shrub')) { // Büsche (Fallback)
     const bg = new THREE.IcosahedronGeometry(0.8, 3); const p = bg.attributes.position; for (let i = 0; i < p.count; i++) { const k = 0.85 + 0.25 * Math.sin(p.getX(i) * 5.1) * Math.cos(p.getZ(i) * 4.3) + 0.1 * Math.sin(p.getY(i) * 9); p.setXYZ(i, p.getX(i) * k, p.getY(i) * k * 0.8, p.getZ(i) * k); } bg.computeVertexNormals();
     const im = new THREE.InstancedMesh(bg, new THREE.MeshStandardMaterial({ roughness: 0.95 }), 420); im.castShadow = true;
     scatter(im, 420, () => { const x = rr(-160, 160), z = rr(-110, -26); const i = inland(x, z), h = terrainH(x, z); if (i < 6 || h > 22 || nearDock(x, z)) return null; return [x, z, rr(0.7, 2.2), 0.05]; },
       (c) => c.setRGB(rr(0.12, 0.3), rr(0.3, 0.5), rr(0.08, 0.2)));
   }
-  let pineIM = null;
-  { // Nadelwald auf den Hügeln
+  let pineIM = null, nature = null;
+  if (!hasModel('pineA')) { // Nadelwald (Fallback ohne Blender-Modelle)
     const tiers = [], parts = [];
     const cone = (r, h, y, shade) => { const g = new THREE.ConeGeometry(r, h, 7, 1, true); g.translate(0, y + h / 2, 0); const c = new Float32Array(g.attributes.position.count * 3); for (let i = 0; i < c.length; i += 3) c.set([0.07 * shade, 0.19 * shade, 0.09 * shade], i); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g.toNonIndexed(); };
     const tg = new THREE.CylinderGeometry(0.15, 0.22, 1.2, 6); tg.translate(0, 0.6, 0); { const c = new Float32Array(tg.attributes.position.count * 3).fill(0.14); tg.setAttribute('color', new THREE.BufferAttribute(c, 3)); }
@@ -526,7 +536,7 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
       (c) => c.setRGB(rr(0.6, 1.2), rr(0.7, 1.2), rr(0.6, 1.0)));
     pineIM = im; pineIM.userData.full = im.count;
   }
-  { // Schilf am Seeufer
+  if (!hasModel('reed')) { // Schilf am Seeufer (Fallback)
     const bl = new THREE.PlaneGeometry(0.1, 1, 1, 3); bl.translate(0, 0.5, 0);
     const bp = bl.attributes.position, bc = new Float32Array(bp.count * 3);
     for (let i = 0; i < bp.count; i++) { const y = bp.getY(i); bp.setX(i, bp.getX(i) * (1 - y * 0.7)); bp.setZ(i, y * y * 0.15); bc.set([0.32 + y * 0.18, 0.4 + y * 0.12, 0.14 + y * 0.04], i * 3); }
@@ -535,6 +545,116 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
     const N = 7000, im = new THREE.InstancedMesh(geo, windify(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.8 }), 0.1), N);
     scatter(im, N, () => { const a = rr(0, 6.283), rad = rr(0.7, 1.1), x = LAKE.cx + Math.cos(a) * LAKE.rx * rad, z = LAKE.cz + Math.sin(a) * LAKE.rz * rad; const w = waterDist(x, z); if (w < -1.2 || w > 2.6 || nearDock(x, z)) return null; return [x, z, rr(0.9, 2.4), 0.12]; },
       (c) => c.setRGB(rr(0.7, 1.2), rr(0.8, 1.2), rr(0.6, 1.0)));
+  }
+
+  /* ---- Blender-Natur: Bäume mit Entfernungs-LOD, Unterwuchs, Seegras, Felsen ---- */
+  if (hasModel('pineA')) {
+    const MATS = new Set();
+    function prep(mat, amp, under) {
+      if (MATS.has(mat)) return; MATS.add(mat);
+      mat.onBeforeCompile = (sh) => {
+        sh.uniforms.uTime = waterU.uTime;
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime; varying vec3 vWp;')
+          .replace('#include <begin_vertex>', `#include <begin_vertex>
+#ifdef USE_INSTANCING
+{ vec3 ip = vec3(instanceMatrix[3][0], 0.0, instanceMatrix[3][2]);
+  float w = sin(uTime*1.5 + ip.x*0.31 + ip.z*0.23) + 0.5*sin(uTime*3.1 + ip.x*0.9);
+  transformed.x += w*${amp.toFixed(4)}*position.y; transformed.z += cos(uTime*1.2 + ip.z*0.4)*${(amp * 0.6).toFixed(4)}*position.y;
+  vWp = (modelMatrix*instanceMatrix*vec4(transformed,1.0)).xyz; }
+#else
+  vWp = (modelMatrix*vec4(transformed,1.0)).xyz;
+#endif`);
+        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp;')
+          .replace('#include <opaque_fragment>', `${under ? 'if (vWp.y < 0.0) { float dep = -vWp.y; outgoingLight *= exp(-vec3(0.32,0.06,0.04)*dep*0.45); outgoingLight = mix(outgoingLight, vec3(0.0,0.05,0.09), 1.0-exp(-dep*0.06)); }' : ''}
+#include <opaque_fragment>`);
+      };
+      mat.customProgramCacheKey = () => 'veg' + amp + under;
+      mat.needsUpdate = true;
+    }
+    const mkInst = (part, n, amp, under, shadow) => {
+      prep(part.material, amp, under);
+      const im = new THREE.InstancedMesh(part.geometry, part.material, Math.max(1, n)); im.frustumCulled = false; im.castShadow = !!shadow; im.receiveShadow = true; im.count = 0; worldGroup.add(im); return im;
+    };
+    const d = new THREE.Object3D(), tmpM = new THREE.Matrix4(), tc = new THREE.Color();
+    // Hilfsfunktion: statische Streuung eines Modells
+    function placeParts(key, spots, amp, under, shadow = false, tint = 0.2) {
+      const parts = meshParts(key); if (!parts || !spots.length) return;
+      for (const part of parts) {
+        const im = mkInst(part, spots.length, amp, under, shadow);
+        spots.forEach(([x, y, z, ry, sx, sy, tx = 0, tz = 0], i) => { d.position.set(x, y, z); d.rotation.set(tx, ry, tz); d.scale.set(sx, sy ?? sx, sx); d.updateMatrix(); tmpM.copy(d.matrix).multiply(part.matrix); im.setMatrixAt(i, tmpM); im.setColorAt(i, tc.setScalar(1 - tint * 0.5 + Math.random() * tint)); });
+        im.count = spots.length; im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true;
+      }
+    }
+    const pickN = (n, tries, fn) => { const out = []; for (let t = 0; t < tries && out.length < n; t++) { const r = fn(); if (r) out.push(r); } return out; };
+
+    /* Bäume */
+    const TYPES = [
+      { k: 'pineA', k1: 'pineA1', imp: 'SM_Pine_A_imp', S: 13.77, cy: 6.75 }, { k: 'pineB', k1: 'pineB1', imp: 'SM_Pine_B_imp', S: 13.77, cy: 6.75 },
+      { k: 'birchA', k1: 'birchA1', imp: 'SM_Birch_A_imp', S: 10.71, cy: 5.25 }, { k: 'birchB', k1: 'birchB1', imp: 'SM_Birch_B_imp', S: 10.71, cy: 5.25 },
+    ];
+    const trees = [];
+    for (let t = 0; t < 60000 && trees.length < 7500; t++) {
+      const x = rr(-620, 620), z = rr(-330, 760), h = terrainH(x, z), i = inland(x, z), onIsl = Math.hypot(x - 120, z - 150) < 70 && h > 2.5;
+      if ((i < 7 && !onIsl) || h < 2 || h > 60 || nearDock(x, z) || (Math.abs(x - MARKET.x) < 7 && Math.abs(z - MARKET.z) < 7)) continue;
+      if (Math.sin(x * 0.07 + z * 0.05) + Math.sin(x * 0.19 - z * 0.11) < -0.9) continue;
+      const birch = h < 24 && Math.random() < 0.28 + 0.3 * Math.sin(x * 0.03 + z * 0.02);
+      const type = birch ? 2 + (Math.random() < 0.5 ? 1 : 0) : (Math.random() < 0.5 ? 1 : 0);
+      const sc = birch ? rr(0.8, 1.3) : rr(0.65, 1.45) * (h > 44 ? 0.7 : 1);
+      trees.push({ x, y: h - 0.15, z, ry: rr(0, 6.28), sc, type, tint: rr(0.82, 1.12) });
+    }
+    const impMat = TYPES.map((T) => [0, 1].map((v) => imposters[`${T.imp}_${v}`] ? new THREE.MeshStandardMaterial({ map: imposters[`${T.imp}_${v}`], alphaTest: 0.5, side: THREE.DoubleSide, roughness: 1 }) : null));
+    const impGeo = TYPES.map((T) => { const a = new THREE.PlaneGeometry(T.S, T.S).translate(0, T.cy, 0), b = a.clone().rotateY(Math.PI / 2); const g = new THREE.BufferGeometry(); const A = a.toNonIndexed(), B = b.toNonIndexed();
+      for (const nm of ['position', 'uv', 'normal']) { const x = A.attributes[nm].array, y = B.attributes[nm].array, o = new Float32Array(x.length + y.length); o.set(x); o.set(y, x.length); g.setAttribute(nm, new THREE.BufferAttribute(o, nm === 'uv' ? 2 : 3)); }
+      g.addGroup(0, 6, 0); g.addGroup(6, 6, 1); return g; });
+    const cnt = TYPES.map((_, ti) => trees.filter((t) => t.type === ti).length);
+    const sets = TYPES.map((T, ti) => ({
+      near: meshParts(T.k).map((p) => mkInst(p, cnt[ti], 0.010, false, true)), mid: meshParts(T.k1).map((p) => mkInst(p, cnt[ti], 0.010, false, false)),
+      far: (() => { const m = new THREE.InstancedMesh(impGeo[ti], impMat[ti], Math.max(1, cnt[ti])); m.frustumCulled = false; m.count = 0; worldGroup.add(m); return m; })(),
+      nearParts: meshParts(T.k), midParts: meshParts(T.k1),
+    }));
+    const last = { x: 1e9, z: 1e9 };
+    nature = {
+      q: 2, dirty: true,
+      update(cp) {
+        if (!this.dirty && Math.hypot(cp.x - last.x, cp.z - last.z) < 28) return;
+        this.dirty = false; last.x = cp.x; last.z = cp.z;
+        const q = this.q, rN = [30, 55, 80][q], rM = [110, 170, 240][q], frac = [0.45, 0.8, 1][q];
+        const used = sets.map(() => ({ n: 0, m: 0, f: 0 }));
+        const lim = Math.floor(trees.length * frac);
+        trees.forEach((t, idx) => {
+          if (idx >= lim) return;
+          const ti = t.type, S = sets[ti], u = used[ti], dd = Math.hypot(t.x - cp.x, t.z - cp.z);
+          d.position.set(t.x, t.y, t.z); d.rotation.set(0, t.ry, 0); d.scale.setScalar(t.sc); d.updateMatrix(); tc.setScalar(t.tint);
+          if (dd < rN) { S.nearParts.forEach((p, pi) => { tmpM.copy(d.matrix).multiply(p.matrix); S.near[pi].setMatrixAt(u.n, tmpM); S.near[pi].setColorAt(u.n, tc); }); u.n++; }
+          else if (dd < rM) { S.midParts.forEach((p, pi) => { tmpM.copy(d.matrix).multiply(p.matrix); S.mid[pi].setMatrixAt(u.m, tmpM); S.mid[pi].setColorAt(u.m, tc); }); u.m++; }
+          else { S.far.setMatrixAt(u.f, d.matrix); S.far.setColorAt(u.f, tc); u.f++; }
+        });
+        sets.forEach((S, ti) => {
+          const u = used[ti];
+          S.near.forEach((m) => { m.count = u.n; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; m.castShadow = q > 0; });
+          S.mid.forEach((m) => { m.count = u.m; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; });
+          S.far.count = u.f; S.far.instanceMatrix.needsUpdate = true; if (S.far.instanceColor) S.far.instanceColor.needsUpdate = true;
+        });
+      },
+    };
+    nature.update(new THREE.Vector3(0, 0, 0));
+
+    /* Unterwuchs (nahe am Spielbereich) */
+    const onLand = (x, z, minI = 6, hmax = 34) => { const h = terrainH(x, z), i = inland(x, z); return h > 1.6 && h < hmax && i > minI && !nearDock(x, z) ? h : null; };
+    const spotsOf = (n, f) => pickN(n, n * 8, f);
+    placeParts('fern', spotsOf(900, () => { const x = rr(-190, 190), z = rr(-190, 40), h = onLand(x, z, 9, 30); return h && Math.sin(x * 0.11) * Math.cos(z * 0.09) > -0.3 ? [x, h - 0.02, z, rr(0, 6.28), rr(0.8, 1.7)] : null; }), 0.03, false, false, 0.3);
+    placeParts('shrub', spotsOf(420, () => { const x = rr(-190, 190), z = rr(-190, 40), h = onLand(x, z, 7, 30); return h ? [x, h - 0.05, z, rr(0, 6.28), rr(0.8, 1.9), rr(0.7, 1.4)] : null; }), 0.04, false, false, 0.3);
+    placeParts('tuft', spotsOf(5200, () => { const x = rr(-150, 150), z = rr(-120, -21), h = onLand(x, z, 4.5, 26); return h ? [x, h - 0.03, z, rr(0, 6.28), rr(0.7, 1.5), rr(0.6, 1.4), rr(-0.08, 0.08), rr(-0.08, 0.08)] : null; }), 0.08, false, false, 0.35);
+    placeParts('tuftDry', spotsOf(1500, () => { const x = rr(-130, 130), z = rr(-60, -14), i = inland(x, z), h = terrainH(x, z); return i > 0.6 && i < 7 && h > 0.5 && !nearDock(x, z) ? [x, h - 0.03, z, rr(0, 6.28), rr(0.6, 1.2), rr(0.6, 1.3)] : null; }), 0.08, false, false, 0.3);
+    placeParts('reed', spotsOf(1800, () => { const a = rr(0, 6.283), rad = rr(0.7, 1.1), x = LAKE.cx + Math.cos(a) * LAKE.rx * rad, z = LAKE.cz + Math.sin(a) * LAKE.rz * rad, w = waterDist(x, z); return w > -1.0 && w < 2.4 && !nearDock(x, z) && Math.abs(x) < 400 ? [x, terrainH(x, z) - 0.05, z, rr(0, 6.28), rr(0.8, 1.6), rr(0.7, 1.5)] : null; }), 0.1, true, false, 0.25);
+    /* Seegras & Kelp (Unterwasser rund um den Steg) */
+    const water = (x, z, a, b) => { const h = terrainH(x, z); return h < -a && h > -b ? h : null; };
+    placeParts('seagrassA', spotsOf(2600, () => { const x = rr(-130, 130), z = rr(-14, 150), h = water(x, z, 0.6, 7); return h !== null && Math.sin(x * 0.09) * Math.sin(z * 0.07 + 1) > -0.45 ? [x, h - 0.03, z, rr(0, 6.28), rr(0.7, 1.5), rr(0.8, 1.6)] : null; }), 0.22, true, false, 0.3);
+    placeParts('seagrassB', spotsOf(900, () => { const x = rr(-130, 130), z = rr(-14, 150), h = water(x, z, 2, 10); return h !== null ? [x, h - 0.03, z, rr(0, 6.28), rr(0.8, 1.5), rr(0.8, 1.5)] : null; }), 0.25, true, false, 0.3);
+    placeParts('kelp', spotsOf(320, () => { const x = rr(-130, 130), z = rr(0, 150), h = water(x, z, 4, 15); return h !== null && Math.sin(x * 0.05 + z * 0.04) > 0 ? [x, h - 0.03, z, rr(0, 6.28), rr(0.9, 1.5), rr(0.8, 1.7)] : null; }), 0.3, true, false, 0.3);
+    /* Felswände an steilen Hängen */
+    placeParts('cliffA', spotsOf(34, () => { const x = rr(-420, 420), z = rr(-330, 560), h = terrainH(x, z), e = 3, g = Math.hypot(terrainH(x + e, z) - terrainH(x - e, z), terrainH(x, z + e) - terrainH(x, z - e)) / (2 * e); return h > 6 && h < 70 && g > 0.7 && !nearDock(x, z) ? [x, h - 0.6, z, rr(0, 6.28), rr(0.9, 2.4), rr(0.7, 1.6)] : null; }), 0.0, false, false, 0.2);
+    placeParts('cliffB', spotsOf(40, () => { const x = rr(-420, 420), z = rr(-330, 560), h = terrainH(x, z), e = 3, g = Math.hypot(terrainH(x + e, z) - terrainH(x - e, z), terrainH(x, z + e) - terrainH(x, z - e)) / (2 * e); return h > 3 && h < 60 && g > 0.55 && !nearDock(x, z) ? [x, h - 0.5, z, rr(0, 6.28), rr(0.7, 1.7), rr(0.5, 1.2)] : null; }), 0.0, false, false, 0.2);
   }
   // Schaumringe um die Pfähle (Wellen brechen sich an den Stützen)
   const pileFoam = [];
@@ -656,6 +776,7 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
     quality.level = l;
     renderer.setPixelRatio(l === 2 ? Math.min(devicePixelRatio || 1, 2) : l === 1 ? 1 : 0.75);
     if (pineIM) pineIM.count = Math.floor(pineIM.userData.full * (l === 0 ? 0.4 : l === 1 ? 0.75 : 1));
+    if (nature) { nature.q = l; nature.dirty = true; }
     renderer.shadowMap.enabled = l > 0; sun.castShadow = l > 0; bloom.enabled = l > 0;
     sun.shadow.mapSize.set(l === 2 ? 2048 : 1024, l === 2 ? 2048 : 1024); sun.shadow.map?.dispose(); sun.shadow.map = null;
     scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
@@ -666,6 +787,7 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
   const _boatN = new THREE.Vector3();
   function update(dt, focus) {
     clock += dt; waterU.uTime.value = clock;
+    if (nature) nature.update(camera.position);
     // Wasser folgt der Kamera (gerastert auf Gitterweite)
     const cell = 640 / 512;
     water.position.set(Math.round(camera.position.x / cell) * cell, 0, Math.round(camera.position.z / cell) * cell); waterOuter.position.copy(water.position);

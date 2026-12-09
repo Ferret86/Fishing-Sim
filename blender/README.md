@@ -27,3 +27,8 @@ npx gltf-transform optimize assets/models/X.glb public/assets/models/X.glb \
 ```
 Ergebnis: ~14 MB gesamt (meshopt-Geometrie, WebP-Texturen 256–1024 px, Fische mit LOD2 ≈ 1,8k Tris, Felsen 1,3k Tris).
 Im Spiel (`public/js/assets.js`) werden Bäume/Felsen instanziert (1 Drawcall je Teilmesh); fehlt ein Modell, greift der prozedurale Fallback.
+
+## Natur-Assets (Foliage)
+`foliage.py` zeichnet supersampled Alpha-Atlanten (Nadelzweig, Birkenlaub, Farn, Gras, Seegras, Schilf) und Gelände-Detailtexturen (`python foliage.py x terrain public/assets/tex`).
+`gen_nature.py` baut daraus Kiefern/Birken (LOD0 ≈ 2k, LOD1 ≈ 0,5k Tris, plus gerenderte Impostor-Texturen für die Ferne), Strauch, Farn, Gras, Schilf, Seegras, Kelp, Felsen – mit radialen Custom-Normalen für weiches Licht.
+Im Spiel: Bäume werden nach Entfernung in drei Stufen gezeichnet (Nah/Mittel/Impostor), Unterwuchs und Seegras instanziert, Gelände nutzt Detail-Splatting (Gras/Waldboden/Fels/Sand).

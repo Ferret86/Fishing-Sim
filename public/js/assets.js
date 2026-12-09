@@ -15,19 +15,29 @@ const FISH_FILES = {
 const FILES = {
   bobber: 'SM_Bobber', boot: 'SM_Boot', can: 'SM_Can', chest: 'SM_Chest', boat: 'SM_Rowboat', palm: 'SM_PalmTree',
   rockA: 'SM_Rock_A', rockB: 'SM_Rock_B', rockC: 'SM_Rock_C', gull: 'SM_Seagull', shellA: 'SM_Shell_Scallop', shellB: 'SM_Shell_Spiral',
+  pineA: 'SM_Pine_A', pineA1: 'SM_Pine_A_LOD1', pineB: 'SM_Pine_B', pineB1: 'SM_Pine_B_LOD1', birchA: 'SM_Birch_A', birchA1: 'SM_Birch_A_LOD1', birchB: 'SM_Birch_B', birchB1: 'SM_Birch_B_LOD1',
+  shrub: 'SM_Shrub', fern: 'SM_Fern', tuft: 'SM_GrassTuft', tuftDry: 'SM_GrassDry', reed: 'SM_Reed', seagrassA: 'SM_Seagrass_A', seagrassB: 'SM_Seagrass_B', kelp: 'SM_Kelp', cliffA: 'SM_Cliff_A', cliffB: 'SM_Cliff_B',
   pebble: 'SM_Pebble', driftwood: 'SM_Driftwood', crate: 'SM_Crate', barrel: 'SM_Barrel', stall: 'SM_FishStall', lamp: 'SM_LampPost',
 };
 for (const [k, v] of Object.entries(FISH_FILES)) FILES['fish_' + k] = `SM_Fish_${v}_LOD2`;
 
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 const load = (key) => new Promise((res) => loader.load(BASE + FILES[key] + '.glb', (g) => {
-  const root = g.scene; root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; if (o.name.startsWith('UCX_')) o.visible = false; } });
+  const root = g.scene; root.traverse((o) => { if (o.isMesh) {
+    const mt = o.material; if (mt) { if (mt.sheen !== undefined) mt.sheen = 0; if (mt.map && mt.transparent && /Pine|Birch|Bush|Fern|Foliage|Grass|Seagrass|Kelp|Reed|Frond|Shrub|Needle/.test(mt.name)) { mt.transparent = false; mt.alphaTest = 0.5; mt.depthWrite = true; mt.alphaToCoverage = true; } } o.castShadow = true; o.receiveShadow = true; if (o.name.startsWith('UCX_')) o.visible = false; } });
   cache.set(key, root); res(true);
 }, undefined, () => res(false)));
+
+export const imposters = {};
+const texLoader = new THREE.TextureLoader();
+const loadImp = (name) => new Promise((res) => texLoader.load(BASE + name + '.webp', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; imposters[name] = t; res(); }, undefined, () => res()));
+export const terrainTex = {};
+const loadTer = (n) => new Promise((res) => texLoader.load('/assets/tex/ter_' + n + '.jpg', (t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; terrainTex[n] = t; res(); }, undefined, () => res()));
 
 /** Lädt alles (parallel). Wirft nie. */
 export async function loadAssets(keys = Object.keys(FILES), onProgress) {
   let n = 0;
+  await Promise.all([...['SM_Pine_A', 'SM_Pine_B', 'SM_Birch_A', 'SM_Birch_B'].flatMap((b) => [0, 1].map((i) => loadImp(`${b}_imp_${i}`))), ...['grass', 'rock', 'sand', 'forest'].map(loadTer)]);
   await Promise.all(keys.map((k) => load(k).then(() => onProgress && onProgress(++n / keys.length))));
 }
 export const hasModel = (k) => cache.has(k);
