@@ -5,7 +5,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { terrainH, shoreZ, waveH, waveDamp, waveGLSL, DOCK, MARKET, smooth, lerp, clamp, DAY_LENGTH } from './data.js';
+import { terrainH, shoreZ, waterDist, waterDistGLSL, LAKE, waveH, waveDamp, waveGLSL, DOCK, MARKET, smooth, lerp, clamp, DAY_LENGTH } from './data.js';
 import { Avatar, makeLabel } from './models.js';
 
 const V3 = (r, g, b) => new THREE.Color(r, g, b);
@@ -16,14 +16,16 @@ const WATER_VERT = /* glsl */`
 uniform float uTime;
 varying vec3 vWorld; varying vec3 vN; varying float vDepth;
 float shoreZ(float x){ return -22.0 + 6.0*sin(x*0.04) + 3.0*sin(x*0.11+1.0); }
+${waterDistGLSL()}
 void main(){
   vec4 wp = modelMatrix * vec4(position,1.0);
   vec2 p = wp.xz;
-  float depth = clamp((p.y - shoreZ(p.x))*0.25, 0.0, 14.0);
+  float depth = clamp(waterDist(p)*0.25, 0.0, 14.0);
   float damp = 0.25 + 0.75*smoothstep(0.0,3.0,depth);
   float h = 0.0; vec2 g = vec2(0.0);
   ${waveGLSL()}
-  wp.y += h*damp; g *= damp;
+  float fade = 1.0 - smoothstep(250.0, 316.0, max(abs(position.x), abs(position.z)));
+  wp.y += h*damp*fade; g *= damp*fade;
   vWorld = wp.xyz; vN = normalize(vec3(-g.x, 1.0, -g.y)); vDepth = depth;
   gl_Position = projectionMatrix * viewMatrix * wp;
 }`;
@@ -39,6 +41,7 @@ uniform samplerCube uEnv; uniform vec3 uSunDir, uSunColor, uFogColor, uShallow, 
 uniform float uTime, uFog, uLight, uSunI;
 varying vec3 vWorld; varying vec3 vN;
 float shoreZ(float x){ return -22.0 + 6.0*sin(x*0.04) + 3.0*sin(x*0.11+1.0); }
+${waterDistGLSL()}
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
 float vnoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
   return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
@@ -53,7 +56,7 @@ void main(){
   vec2 cap = vec2(vnoise(q+vec2(e,0.))-vnoise(q-vec2(e,0.)), vnoise(q+vec2(0.,e))-vnoise(q-vec2(0.,e)))/(2.0*e) * 0.035 * exp(-dist*0.03);
   vec3 n = normalize(vN + vec3(-g2.x-cap.x, 0.0, -g2.y-cap.y));
 
-  float depth = clamp((vWorld.z - shoreZ(vWorld.x))*0.25, 0.0, 24.0);
+  float depth = clamp(waterDist(vWorld.xz)*0.25, 0.0, 24.0);
   float cosT = clamp(dot(n, V), 0.0, 1.0);
   float fres = clamp(0.02 + 0.98*pow(1.0-cosT, 5.0), 0.0, 1.0);
   vec3 R = reflect(-V, n); R.y = abs(R.y);
@@ -158,6 +161,18 @@ export function createWorld(canvas) {
   const cubeRT = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
   const cubeCam = new THREE.CubeCamera(1, 20000, cubeRT);
   scene.add(cubeCam);
+  cubeCam.layers.enable(6);
+  { // grobe Bergsilhouette nur für die Wasserreflexion (Layer 6, unsichtbar für die Hauptkamera)
+    const NA = 96, NR = 26, pos = new Float32Array(NA * NR * 3), col = new Float32Array(NA * NR * 3), idx = [], c = new THREE.Color();
+    for (let r = 0; r < NR; r++) for (let a = 0; a < NA; a++) {
+      const ang = (a / NA) * Math.PI * 2, rad = 150 + r * 32, x = LAKE.cx + Math.cos(ang) * rad * 1.25, z = LAKE.cz + Math.sin(ang) * rad, h = terrainH(x, z), i = (r * NA + a) * 3;
+      pos.set([x, Math.max(h, -3), z], i);
+      c.set(h < 1 ? 0x6b6a58 : h < 34 ? 0x1d3a20 : h < 52 ? 0x59595a : 0xe8edf2); col.set([c.r, c.g, c.b], i);
+      if (r < NR - 1) { const n = (a + 1) % NA, i0 = r * NA + a, i1 = r * NA + n, i2 = (r + 1) * NA + a, i3 = (r + 1) * NA + n; idx.push(i0, i2, i1, i1, i2, i3); }
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(idx);
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: true })); m.layers.set(6); m.frustumCulled = false; scene.add(m);
+  }
 
   /* ---- Licht ---- */
   const hemi = new THREE.HemisphereLight(0xbfd8ff, 0x6a5a40, 1.0); scene.add(hemi);
@@ -179,6 +194,13 @@ export function createWorld(canvas) {
     uniforms: waterU, vertexShader: WATER_VERT, fragmentShader: WATER_FRAG, transparent: true, depthWrite: false,
   }));
   water.frustumCulled = false; water.renderOrder = 1; scene.add(water);
+  // äußerer Wasserring (flach, wenige Dreiecke) bis hinter die Berge
+  const waterOuter = (() => {
+    const R = 3000, sh = new THREE.Shape(); sh.moveTo(-R, -R); sh.lineTo(R, -R); sh.lineTo(R, R); sh.lineTo(-R, R); sh.lineTo(-R, -R);
+    const h = new THREE.Path(), q = 320; h.moveTo(-q, -q); h.lineTo(-q, q); h.lineTo(q, q); h.lineTo(q, -q); h.lineTo(-q, -q); sh.holes.push(h);
+    const g = new THREE.ShapeGeometry(sh); g.rotateX(-Math.PI / 2);
+    const m = new THREE.Mesh(g, water.material); m.frustumCulled = false; m.renderOrder = 1; scene.add(m); return m;
+  })();
 
   /* ---- Terrain (in Kacheln, damit Index-Puffer < 65k Vertices bleiben) ---- */
   {
@@ -204,7 +226,7 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
         .replace('#include <opaque_fragment>', `if (vWPos.y < 0.0) { float dep = -vWPos.y; outgoingLight *= exp(-vec3(0.35,0.07,0.04)*dep*0.5) ; outgoingLight = mix(outgoingLight, vec3(0.0,0.05,0.09)*uLightK, 1.0-exp(-dep*0.05)); }
 #include <opaque_fragment>`);
     };
-    const sand = V3(0.78, 0.68, 0.48), wet = V3(0.5, 0.42, 0.3), grass = V3(0.2, 0.36, 0.12), grass2 = V3(0.3, 0.42, 0.14), rock = V3(0.36, 0.34, 0.32), sea = V3(0.55, 0.5, 0.38), c = new THREE.Color();
+    const snow = V3(0.9, 0.93, 0.97), pebble = V3(0.5, 0.48, 0.44), sand = V3(0.78, 0.68, 0.48), wet = V3(0.5, 0.42, 0.3), grass = V3(0.2, 0.36, 0.12), grass2 = V3(0.3, 0.42, 0.14), rock = V3(0.36, 0.34, 0.32), sea = V3(0.55, 0.5, 0.38), c = new THREE.Color();
     function tile(x0, x1, z0, z1, SP) {
       const sx = Math.max(1, Math.round((x1 - x0) / SP)), sz = Math.max(1, Math.round((z1 - z0) / SP));
       const g = new THREE.PlaneGeometry(x1 - x0, z1 - z0, sx, sz); g.rotateX(-Math.PI / 2); g.translate((x0 + x1) / 2, 0, (z0 + z1) / 2);
@@ -212,32 +234,25 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
       for (let i = 0; i < pos.count; i++) {
         const x = pos.getX(i), z = pos.getZ(i), h = terrainH(x, z); pos.setY(i, h);
         const e = 0.6, dx = terrainH(x + e, z) - terrainH(x - e, z), dz = terrainH(x, z + e) - terrainH(x, z - e);
-        const nl = Math.hypot(dx, 2 * e, dz); nor.set([-dx / nl, 2 * e / nl, -dz / nl], i * 3);
+        const nl = Math.hypot(dx, 2 * e, dz); nor.set([-dx / nl, 2 * e / nl, -dz / nl], i * 3); const ny = 2 * e / nl;
         const n = Math.sin(x * 0.31) * Math.sin(z * 0.27) * 0.5 + Math.sin(x * 1.3 + z * 0.9) * 0.25 + (Math.sin(x * 12.9898 + z * 78.233) * 43758.5453 % 1) * 0.1;
         if (h < 0) c.copy(sand).lerp(sea, smooth(0, -6, h)).multiplyScalar(1 - smooth(-2, -18, h) * 0.5);
         else if (h < 0.5) c.copy(wet).lerp(sand, smooth(0.0, 0.5, h));
-        else { const inl = shoreZ(x) - z; c.copy(sand).multiplyScalar(1 + n * 0.06).lerp(n > 0 ? grass : grass2, smooth(4.5 + n * 2, 8.5 + n * 2, inl)); c.lerp(rock, smooth(14, 32, h + n * 4)); }
+        else { const inl = -waterDist(x, z); c.copy(h < 1.1 && inl < 5 ? pebble : sand).multiplyScalar(1 + n * 0.06).lerp(n > 0 ? grass : grass2, smooth(4.5 + n * 2, 8.5 + n * 2, inl)); c.lerp(rock, Math.max(smooth(44, 62, h + n * 5), smooth(0.86, 0.66, ny))); c.lerp(snow, smooth(66, 84, h + n * 6) * smooth(0.55, 0.8, ny + 0.1)); }
         c.multiplyScalar(0.92 + n * 0.1);
         colors.set([c.r, c.g, c.b], i * 3);
       }
       g.setAttribute('color', new THREE.BufferAttribute(colors, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
       const t = new THREE.Mesh(g, mat); t.receiveShadow = true; worldGroup.add(t);
     }
-    const xe = [-360, -180, 0, 180, 360], ze = [-320, -160, 0, 120];
-    for (let ix = 0; ix < xe.length - 1; ix++) for (let iz = 0; iz < ze.length - 1; iz++) tile(xe[ix], xe[ix + 1], ze[iz], ze[iz + 1], 1.25);
-    // weite, flache Meeresboden-Kacheln bis hinter den Horizont
-    tile(-900, -360, -320, 120, 6); tile(360, 900, -320, 120, 6);
-    tile(-900, 0, 120, 700, 12); tile(0, 900, 120, 700, 12);
-  }
-
-  /* ---- ferne Inseln ---- */
-  for (const [x, z, r, hgt] of [[-210, 230, 70, 38], [150, 300, 110, 55], [330, 190, 55, 26], [-60, 420, 90, 40]]) {
-    const g = new THREE.ConeGeometry(r, hgt, 14, 6); g.translate(0, hgt / 2 - 3, 0);
-    const p = g.attributes.position;
-    for (let i = 0; i < p.count; i++) { const k = 1 + Math.sin(i * 12.9898) * 0.12; p.setXYZ(i, p.getX(i) * k, p.getY(i) * (0.85 + (Math.sin(i * 78.233) * 0.5 + 0.5) * 0.3), p.getZ(i) * k); }
-    g.computeVertexNormals();
-    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x2c4a36, roughness: 1, flatShading: true }));
-    m.position.set(x, 0, z); worldGroup.add(m);
+    const xe = [-360, -180, 0, 180, 360];
+    for (let ix = 0; ix < xe.length - 1; ix++) {
+      for (const [z0, z1] of [[-320, -160], [-160, 0], [0, 120]]) tile(xe[ix], xe[ix + 1], z0, z1, 1.4);
+      for (const [z0, z1] of [[120, 300], [300, 480], [480, 660]]) tile(xe[ix], xe[ix + 1], z0, z1, 3);
+    }
+    // Berghänge außen, gröber (LOD)
+    for (const [x0, x1] of [[-900, -360], [360, 900]]) for (const [z0, z1] of [[-320, 0], [0, 330], [330, 700]]) tile(x0, x1, z0, z1, 6);
+    tile(-360, 360, -700, -320, 6); tile(-360, 360, 660, 1100, 8); tile(-900, -360, 700, 1100, 12); tile(360, 900, 700, 1100, 12); tile(-900, -360, -700, -320, 12); tile(360, 900, -700, -320, 12);
   }
 
   /* ---- Steg ---- */
@@ -384,10 +399,10 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
   const rockKeys = ['rockA', 'rockB', 'rockC'].filter(hasModel);
   if (rockKeys.length) { // Felsen aus Blender-Modellen (Instanzen)
     const spots = rockKeys.map(() => []);
-    for (let k = 0; k < 90; k++) {
-      const x = rnd(-170, 170), z = rnd(-120, 10), h = terrainH(x, z);
-      if (Math.abs(x) < 7 && z > -40 || h < -3.5 || h > 14) continue;
-      spots[k % rockKeys.length].push([x, h - 0.1, z, rnd(0, 6.28), rnd(0.6, 2.0) * (k % 3 === 2 ? 0.6 : 1)]);
+    for (let k = 0, got = 0; k < 6000 && got < 130; k++) {
+      const x = rnd(-440, 440), z = rnd(-130, 500), h = terrainH(x, z), wd = waterDist(x, z);
+      if (Math.abs(x) < 7 && z > -40 || h < -2.5 || h > 40 || (Math.abs(wd) > 14 && Math.random() < 0.9)) continue;
+      spots[got % rockKeys.length].push([x, h - 0.1, z, rnd(0, 6.28), rnd(0.6, 2.2) * (got % 3 === 2 ? 0.6 : 1) * (wd < 0 && -wd > 30 ? 2 : 1)]); got++;
     }
     const d = new THREE.Object3D();
     rockKeys.forEach((key, ki) => {
@@ -437,6 +452,11 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
     return mat;
   }
   const rr = (a, b) => a + Math.random() * (b - a);
+  function mergeTwo(a, b) {
+    const g = new THREE.BufferGeometry(), A = a.toNonIndexed(), B = b.toNonIndexed();
+    for (const nm of ['position', 'color', 'normal']) { const x = A.attributes[nm].array, y = B.attributes[nm].array, o = new Float32Array(x.length + y.length); o.set(x); o.set(y, x.length); g.setAttribute(nm, new THREE.BufferAttribute(o, 3)); }
+    return g;
+  }
   const gm4 = new THREE.Matrix4(), gq = new THREE.Quaternion(), ge = new THREE.Euler(), gs = new THREE.Vector3(), gp = new THREE.Vector3(), gc = new THREE.Color();
   function scatter(im, n, pick, color) {
     let k = 0;
@@ -450,7 +470,7 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
     }
     im.count = k; im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; worldGroup.add(im);
   }
-  const inland = (x, z) => shoreZ(x) - z;
+  const inland = (x, z) => -waterDist(x, z);
   const nearDock = (x, z) => Math.abs(x) < 4.2 && z > -40;
   { // dichtes Gras mit Windbewegung (Farbverlauf Halm-Spitze)
     const bl = new THREE.PlaneGeometry(0.2, 1, 1, 3); bl.translate(0, 0.5, 0);
@@ -491,6 +511,7 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
     scatter(im, 420, () => { const x = rr(-160, 160), z = rr(-110, -26); const i = inland(x, z), h = terrainH(x, z); if (i < 6 || h > 22 || nearDock(x, z)) return null; return [x, z, rr(0.7, 2.2), 0.05]; },
       (c) => c.setRGB(rr(0.12, 0.3), rr(0.3, 0.5), rr(0.08, 0.2)));
   }
+  let pineIM = null;
   { // Nadelwald auf den Hügeln
     const tiers = [], parts = [];
     const cone = (r, h, y, shade) => { const g = new THREE.ConeGeometry(r, h, 7, 1, true); g.translate(0, y + h / 2, 0); const c = new Float32Array(g.attributes.position.count * 3); for (let i = 0; i < c.length; i += 3) c.set([0.07 * shade, 0.19 * shade, 0.09 * shade], i); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g.toNonIndexed(); };
@@ -500,9 +521,20 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
     const pos = new Float32Array(total * 3), col = new Float32Array(total * 3), nor = new Float32Array(total * 3); let o = 0;
     parts.forEach((g) => { g.computeVertexNormals(); pos.set(g.attributes.position.array, o); col.set(g.attributes.color.array, o); nor.set(g.attributes.normal.array, o); o += g.attributes.position.array.length; });
     const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); fg.setAttribute('color', new THREE.BufferAttribute(col, 3)); fg.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-    const N = 4200, im = new THREE.InstancedMesh(fg, windify(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }), 0.03), N);
-    scatter(im, N, () => { const x = rr(-340, 340), z = rr(-300, -45); const h = terrainH(x, z), i = inland(x, z); if (i < 22 || h < 4 || h > 36 || Math.sin(x * 0.07 + z * 0.05) + Math.sin(x * 0.19 - z * 0.11) < -0.5) return null; return [x, z, rr(1.4, 3.6), 0.05]; },
+    const N = 6500, im = new THREE.InstancedMesh(fg, windify(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }), 0.03), N);
+    scatter(im, N, () => { const x = rr(-600, 600), z = rr(-330, 760); const h = terrainH(x, z), i = inland(x, z); if ((i < 9 && !(Math.hypot(x - 120, z - 150) < 70 && h > 2.5)) || h < 2.5 || h > 58 || nearDock(x, z) || Math.sin(x * 0.07 + z * 0.05) + Math.sin(x * 0.19 - z * 0.11) < -0.7) return null; return [x, z, rr(1.4, 3.6), 0.05]; },
       (c) => c.setRGB(rr(0.6, 1.2), rr(0.7, 1.2), rr(0.6, 1.0)));
+    pineIM = im; pineIM.userData.full = im.count;
+  }
+  { // Schilf am Seeufer
+    const bl = new THREE.PlaneGeometry(0.1, 1, 1, 3); bl.translate(0, 0.5, 0);
+    const bp = bl.attributes.position, bc = new Float32Array(bp.count * 3);
+    for (let i = 0; i < bp.count; i++) { const y = bp.getY(i); bp.setX(i, bp.getX(i) * (1 - y * 0.7)); bp.setZ(i, y * y * 0.15); bc.set([0.32 + y * 0.18, 0.4 + y * 0.12, 0.14 + y * 0.04], i * 3); }
+    bl.setAttribute('color', new THREE.BufferAttribute(bc, 3));
+    const bl2 = bl.clone().rotateY(Math.PI / 2.2), geo = mergeTwo(bl, bl2);
+    const N = 7000, im = new THREE.InstancedMesh(geo, windify(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.8 }), 0.1), N);
+    scatter(im, N, () => { const a = rr(0, 6.283), rad = rr(0.7, 1.1), x = LAKE.cx + Math.cos(a) * LAKE.rx * rad, z = LAKE.cz + Math.sin(a) * LAKE.rz * rad; const w = waterDist(x, z); if (w < -1.2 || w > 2.6 || nearDock(x, z)) return null; return [x, z, rr(0.9, 2.4), 0.12]; },
+      (c) => c.setRGB(rr(0.7, 1.2), rr(0.8, 1.2), rr(0.6, 1.0)));
   }
   // Schaumringe um die Pfähle (Wellen brechen sich an den Stützen)
   const pileFoam = [];
@@ -623,6 +655,7 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
   function setQuality(l) {
     quality.level = l;
     renderer.setPixelRatio(l === 2 ? Math.min(devicePixelRatio || 1, 2) : l === 1 ? 1 : 0.75);
+    if (pineIM) pineIM.count = Math.floor(pineIM.userData.full * (l === 0 ? 0.4 : l === 1 ? 0.75 : 1));
     renderer.shadowMap.enabled = l > 0; sun.castShadow = l > 0; bloom.enabled = l > 0;
     sun.shadow.mapSize.set(l === 2 ? 2048 : 1024, l === 2 ? 2048 : 1024); sun.shadow.map?.dispose(); sun.shadow.map = null;
     scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
@@ -635,7 +668,7 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
     clock += dt; waterU.uTime.value = clock;
     // Wasser folgt der Kamera (gerastert auf Gitterweite)
     const cell = 640 / 512;
-    water.position.set(Math.round(camera.position.x / cell) * cell, 0, Math.round(camera.position.z / cell) * cell);
+    water.position.set(Math.round(camera.position.x / cell) * cell, 0, Math.round(camera.position.z / cell) * cell); waterOuter.position.copy(water.position);
     sky.position.copy(camera.position); stars.position.copy(camera.position);
     skyGroup.children.forEach((c) => { if (c !== sky && c !== stars) c.position.x += 0; });
     for (const c of clouds) { c.position.x += c.userData.speed * dt; if (c.position.x > 3800) c.position.x = -3800; }
@@ -648,10 +681,10 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
     // Himmels-Cubemap aktualisieren (2×/s)
     cubeTimer.t += dt;
     if (cubeTimer.t > 0.4) {
-      cubeTimer.t = 0; worldGroup.visible = false; water.visible = false; particles.visible = false; rings.forEach((r) => (r.visible = false)); aim.visible = false;
+      cubeTimer.t = 0; worldGroup.visible = false; water.visible = false; waterOuter.visible = false; particles.visible = false; rings.forEach((r) => (r.visible = false)); aim.visible = false;
       const hid = scene.children.filter((c) => c.userData.hideInCube); hid.forEach((c) => (c.visible = false));
       cubeCam.position.set(camera.position.x, 1, camera.position.z); cubeCam.update(renderer, scene);
-      worldGroup.visible = true; water.visible = true; particles.visible = true; hid.forEach((c) => (c.visible = true));
+      worldGroup.visible = true; water.visible = true; waterOuter.visible = true; particles.visible = true; hid.forEach((c) => (c.visible = true));
       rings.forEach((r) => (r.visible = r.userData.t < 1));
     }
     for (const m of pileFoam) { m.position.y = waveH(m.position.x, m.position.z, clock) + 0.03; const k = 1 + Math.sin(clock * 2 + m.position.z) * 0.12; m.scale.set(k, 1, k); m.material.opacity = 0.08 + 0.14 * state.dayK; }

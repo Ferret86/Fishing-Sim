@@ -11,14 +11,39 @@ export const MARKET = { x: 3.2, z: -24.5, radius: 6.5 };
 
 export const shoreZ = (x) => -22 + 6 * Math.sin(x * 0.04) + 3 * Math.sin(x * 0.11 + 1.0);
 
-/** Höhe des Terrains / Meeresbodens. Wasserlinie = 0. */
+/* ---------- Bergsee: Ellipse + unregelmäßiges Ufer ---------- */
+export const LAKE = { cx: 0, cz: 190, rx: 330, rz: 265, r: 265 };
+const lakeNoise = (x, z) => 14 * Math.sin(x * 0.021 + 1.0) + 10 * Math.sin(z * 0.027 + 2.0) + 5 * Math.sin(x * 0.06 + z * 0.05) + 3 * Math.sin(x * 0.13 - z * 0.11);
+/** Meter ins Seeinnere (negativ = außerhalb) */
+export const lakeEdge = (x, z) => (1 - Math.hypot((x - LAKE.cx) / LAKE.rx, (z - LAKE.cz) / LAKE.rz)) * LAKE.r + lakeNoise(x, z);
+/** >0: Wasser (Abstand zum nächsten Ufer in m), <=0: Land */
+export const waterDist = (x, z) => Math.min(z - shoreZ(x), lakeEdge(x, z));
+/** GLSL-Zwilling von waterDist (setzt shoreZ-Funktion voraus) */
+export const waterDistGLSL = () => {
+  const f = (n) => n.toFixed(4);
+  return `float waterDist(vec2 p){
+  float a = p.y - shoreZ(p.x);
+  float e = length(vec2((p.x-${f(LAKE.cx)})/${f(LAKE.rx)}, (p.y-${f(LAKE.cz)})/${f(LAKE.rz)}));
+  float n = 14.0*sin(p.x*0.021+1.0) + 10.0*sin(p.y*0.027+2.0) + 5.0*sin(p.x*0.06+p.y*0.05) + 3.0*sin(p.x*0.13-p.y*0.11);
+  return min(a, (1.0-e)*${f(LAKE.r)} + n);
+}`;
+};
+const ISLAND = { x: 120, z: 150, r: 70 };
+
+/** Höhe des Terrains / Seebodens. Wasserlinie = 0. */
 export function terrainH(x, z) {
-  const i = shoreZ(x) - z;                        // >0 = Richtung Land
-  if (i <= 0) return Math.max(i * 0.25, -24);
+  const w = waterDist(x, z);                      // >0 = Wasser
+  if (w > 0) {
+    let h = Math.max(-w * 0.25, -24);
+    const d = Math.hypot(x - ISLAND.x, z - ISLAND.z);
+    if (d < ISLAND.r) { const s = smooth(0, 1, 1 - d / ISLAND.r); h = Math.max(h, -24 + 33 * s + 0.5 * Math.sin(x * 0.4) * Math.sin(z * 0.37) * s); }
+    return h;
+  }
+  const i = -w;                                   // Abstand ins Land
   let h = Math.min(i * 0.25, 1.5);
   if (i > 12) {
     const k = smooth(12, 100, i);
-    h += k * (28 + 14 * Math.sin(x * 0.021 + 1.3) * Math.cos(z * 0.017) + 7 * Math.sin(x * 0.07 + z * 0.05));
+    h += k * (62 + 34 * Math.sin(x * 0.021 + 1.3) * Math.cos(z * 0.017) + 16 * Math.sin(x * 0.07 + z * 0.05) + 7 * Math.sin(x * 0.19 - z * 0.23));
   }
   h += 0.16 * Math.sin(x * 0.5 + z * 0.3) * clamp(i / 3, 0, 1);
   return h;
@@ -44,7 +69,7 @@ export const WAVES = [
 });
 
 export function waveDamp(x, z) {
-  const depth = clamp((z - shoreZ(x)) * 0.25, 0, 14);
+  const depth = clamp(waterDist(x, z) * 0.25, 0, 14);
   return 0.25 + 0.75 * smooth(0, 3, depth);
 }
 export function waveH(x, z, t) {

@@ -1,6 +1,8 @@
 # 🎣 Fishing Sim – Der Steg
 
+
 Browser-Angelsimulation mit Echtzeit-3D (Three.js), Tag/Nacht-Zyklus und Mehrspieler (WebSocket).
+
 
 ## Starten
 ```bash
