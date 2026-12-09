@@ -17,6 +17,7 @@ const FILES = {
   rockA: 'SM_Rock_A', rockB: 'SM_Rock_B', rockC: 'SM_Rock_C', gull: 'SM_Seagull', shellA: 'SM_Shell_Scallop', shellB: 'SM_Shell_Spiral',
   pineA: 'SM_Pine_A', pineA1: 'SM_Pine_A_LOD1', pineB: 'SM_Pine_B', pineB1: 'SM_Pine_B_LOD1', birchA: 'SM_Birch_A', birchA1: 'SM_Birch_A_LOD1', birchB: 'SM_Birch_B', birchB1: 'SM_Birch_B_LOD1',
   shrub: 'SM_Shrub', fern: 'SM_Fern', tuft: 'SM_GrassTuft', tuftDry: 'SM_GrassDry', reed: 'SM_Reed', seagrassA: 'SM_Seagrass_A', seagrassB: 'SM_Seagrass_B', kelp: 'SM_Kelp', cliffA: 'SM_Cliff_A', cliffB: 'SM_Cliff_B',
+  angler: 'SM_Angler', rod: 'SM_FishingRod',
   pebble: 'SM_Pebble', driftwood: 'SM_Driftwood', crate: 'SM_Crate', barrel: 'SM_Barrel', stall: 'SM_FishStall', lamp: 'SM_LampPost',
 };
 for (const [k, v] of Object.entries(FISH_FILES)) FILES['fish_' + k] = `SM_Fish_${v}_LOD2`;

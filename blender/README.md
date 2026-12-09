@@ -32,3 +32,5 @@ Im Spiel (`public/js/assets.js`) werden Bäume/Felsen instanziert (1 Drawcall je
 `foliage.py` zeichnet supersampled Alpha-Atlanten (Nadelzweig, Birkenlaub, Farn, Gras, Seegras, Schilf) und Gelände-Detailtexturen (`python foliage.py x terrain public/assets/tex`).
 `gen_nature.py` baut daraus Kiefern/Birken (LOD0 ≈ 2k, LOD1 ≈ 0,5k Tris, plus gerenderte Impostor-Texturen für die Ferne), Strauch, Farn, Gras, Schilf, Seegras, Kelp, Felsen – mit radialen Custom-Normalen für weiches Licht.
 Im Spiel: Bäume werden nach Entfernung in drei Stufen gezeichnet (Nah/Mittel/Impostor), Unterwuchs und Seegras instanziert, Gelände nutzt Detail-Splatting (Gras/Waldboden/Fels/Sand).
+
+Hinweis: Modelle mit Gelenk-Pivots (SM_Angler) ohne Quantisierung optimieren: `--compress false --flatten false --join false`, sonst verschieben sich die Pivots.

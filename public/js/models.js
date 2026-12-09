@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { fishFromAsset, propFromAsset, hasModel } from './assets.js';
+import { fishFromAsset, propFromAsset, hasModel, cloneModel } from './assets.js';
 
 /* ---------- Fisch-Meshes ---------- */
 const geoCache = new Map();
@@ -124,6 +124,22 @@ export class Avatar {
     const cast = (m) => { m.castShadow = true; return m; };
 
     this.body = new THREE.Group(); this.group.add(this.body);
+    const glb = hasModel('angler') ? cloneModel('angler') : null;
+    if (glb) {
+      glb.traverse((o) => {
+        if (!o.isMesh) return; o.castShadow = true;
+        if (o.material && (o.material.name === 'M_Shirt' || o.material.name === 'M_Hat')) {
+          o.material = o.material.clone();
+          if (o.material.name === 'M_Shirt') o.material.color.set(color);
+          else if (npc) o.material.color.set(0x7aa8d8);
+        }
+      });
+      const get = (n) => glb.getObjectByName(n);
+      const torso = get('Torso'), head = get('Head'), aL = get('ArmL'), aR = get('ArmR'), lL = get('LegL'), lR = get('LegR');
+      this.body.add(torso, head);
+      this.armL = aL; this.armR = aR; this.body.add(aL, aR);
+      this.legs = [lL, lR]; this.group.add(lL, lR);
+    } else {
     const torso = cast(new THREE.Mesh(new THREE.CapsuleGeometry(0.26, 0.42, 6, 14), shirt)); torso.position.y = 1.12; this.body.add(torso);
     const head = cast(new THREE.Mesh(new THREE.SphereGeometry(0.22, 20, 16), skin)); head.position.y = 1.7; this.body.add(head);
     const brim = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.03, 24), hatM)); brim.position.y = 1.82; this.body.add(brim);
@@ -148,8 +164,12 @@ export class Avatar {
       const h = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), skin); h.position.y = -0.52; a.add(h);
       this.body.add(a);
     }
+    }
     // Rute (in rechter Hand = -x, da Avatar nach +z schaut)
     this.rod = new THREE.Group(); this.rod.position.set(-0.33, 0.95, 0.1);
+    const rodGLB = hasModel('rod') ? cloneModel('rod') : null;
+    if (rodGLB) { rodGLB.scale.setScalar(1.4); rodGLB.traverse((o) => { if (o.isMesh) o.castShadow = true; }); this.rod.add(rodGLB); this.reel = new THREE.Object3D(); this.rod.add(this.reel); this.tip = new THREE.Object3D(); this.tip.position.y = 3.35; this.rod.add(this.tip); this.body.add(this.rod); }
+    else {
     const mat = new THREE.MeshStandardMaterial({ color: 0x3a2a1c, roughness: 0.5 });
     const rodGeo = new THREE.CylinderGeometry(0.012, 0.03, 3.4, 8); rodGeo.translate(0, 1.4, 0);
     this.rod.add(cast(new THREE.Mesh(rodGeo, mat)));
@@ -158,6 +178,7 @@ export class Avatar {
     reel.rotation.z = Math.PI / 2; reel.position.set(0.06, 0.35, 0); this.rod.add(reel); this.reel = reel;
     this.tip = new THREE.Object3D(); this.tip.position.y = 3.1; this.rod.add(this.tip);
     this.body.add(this.rod);
+    }
     if (npc) this.rod.visible = false;
 
     this.label = null;

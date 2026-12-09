@@ -5,6 +5,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { terrainH, shoreZ, waterDist, waterDistGLSL, LAKE, waveH, waveDamp, waveGLSL, DOCK, MARKET, smooth, lerp, clamp, DAY_LENGTH } from './data.js';
 import { Avatar, makeLabel } from './models.js';
 
@@ -311,7 +312,12 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
     const arm = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.05, 0.05), poleMat); arm.position.set(x - s * 0.22, DOCK.y + 2.55, z);
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 10), bulbMat.clone()); bulb.position.set(x - s * 0.45, DOCK.y + 2.4, z);
     const pl = new THREE.PointLight(0xffb866, 0, 16, 1.6); pl.position.copy(bulb.position);
-    dock.add(pole, arm, bulb, pl); lampLights.push(pl); lampBulbs.push(bulb);
+    const lampG = propFromAsset('lamp', 1);
+    if (lampG) {
+      lampG.position.set(x, DOCK.y, z); lampG.rotation.y = s > 0 ? Math.PI : 0; dock.add(lampG, pl);
+      lampG.traverse((o) => { if (o.isMesh && o.material.name === 'M_LampGlass') { o.material = o.material.clone(); lampBulbs.push(o); } });
+    } else { dock.add(pole, arm, bulb, pl); lampBulbs.push(bulb); }
+    lampLights.push(pl);
   });
   // Fässer & Kisten
   const crateMat = new THREE.MeshStandardMaterial({ map: wood, roughness: 0.9, color: 0xb08a5a });
@@ -348,6 +354,14 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
     market.userData.keeper = keeper;
     // Hinweisschild "E"
     const e = makeLabel('[E] Markt', '#9dffd8'); e.position.set(0, 4.6, 1.4); e.scale.set(2.2, 0.55, 1); market.add(e); market.userData.hint = e;
+  }
+  { // Marktstand aus Blender (ersetzt die Box-Variante)
+    const stall = propFromAsset('stall', 1);
+    if (stall) {
+      market.children.forEach((c) => { if (c.isMesh) c.visible = false; });
+      stall.rotation.y = Math.PI; market.add(stall);
+      market.children.forEach((c) => { if (c.isSprite && c !== market.userData.hint) { c.position.set(0, 3.15, 1.78); c.scale.set(3.4, 0.85, 1); } });
+    }
   }
   // Bank + Netz-Deko
   {
@@ -779,6 +793,32 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
   composer.addPass(new RenderPass(scene, camera));
   const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.3, 0.6, 3.2);
   composer.addPass(bloom); composer.addPass(new OutputPass());
+  const GradeShader = {
+    uniforms: { tDiffuse: { value: null }, uRes: { value: new THREE.Vector2(innerWidth, innerHeight) }, uTilt: { value: 1 }, uSat: { value: 1.18 }, uCon: { value: 1.08 }, uVig: { value: 0.32 }, uWarm: { value: 0.5 }, uTime: waterU.uTime },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+    fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uRes; uniform float uTilt, uSat, uCon, uVig, uWarm, uTime; varying vec2 vUv;
+float hh(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }
+void main(){
+  vec2 uv = vUv; vec3 c = texture2D(tDiffuse, uv).rgb;
+  // Tilt-Shift: Ränder oben/unten leicht weichzeichnen
+  float edge = smoothstep(0.30, 0.62, abs(uv.y - 0.5)) * uTilt;
+  if (edge > 0.01) {
+    vec3 acc = c; float wsum = 1.0; float r = edge * 3.2;
+    for (int i = 0; i < 8; i++) { float a = float(i) * 0.785398 + 0.3; vec2 o = vec2(cos(a), sin(a)) * r / uRes * (1.0 + float(i % 2)); acc += texture2D(tDiffuse, uv + o).rgb; wsum += 1.0; }
+    c = mix(c, acc / wsum, min(1.0, edge * 1.4));
+  }
+  float l = dot(c, vec3(0.299, 0.587, 0.114));
+  c = mix(vec3(l), c, uSat);                                   // Sättigung
+  c = (c - 0.5) * uCon + 0.5;                                  // Kontrast
+  c += vec3(0.02, 0.012, -0.012) * uWarm * smoothstep(0.35, 1.0, l);   // warme Lichter
+  c += vec3(-0.012, 0.0, 0.02) * uWarm * (1.0 - smoothstep(0.0, 0.4, l)); // kühle Schatten
+  c = max(c, vec3(0.012));                                     // sanft aufgehellte Schwärzen
+  vec2 q = uv - 0.5; c *= 1.0 - uVig * dot(q, q) * 1.6;        // Vignette
+  c += (hh(uv * uRes + uTime) - 0.5) * 0.012;                  // feines Filmkorn
+  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`,
+  };
+  const grade = new ShaderPass(GradeShader); composer.addPass(grade);
 
   /* ---- Tageszeit ---- */
   const state = { elev: 30, night: 0, dayK: 1, sunDir: new THREE.Vector3(0, 1, 0), phase: 0 };
@@ -820,7 +860,7 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
 
   const env = { aspect: 1 };
   function resize() {
-    renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
+    renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); grade.uniforms.uRes.value.set(innerWidth * renderer.getPixelRatio(), innerHeight * renderer.getPixelRatio());
     camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
   }
   addEventListener('resize', resize);
@@ -831,6 +871,7 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
     renderer.setPixelRatio(l === 2 ? Math.min(devicePixelRatio || 1, 2) : l === 1 ? 1 : 0.75);
     if (pineIM) pineIM.count = Math.floor(pineIM.userData.full * (l === 0 ? 0.4 : l === 1 ? 0.75 : 1));
     if (nature) { nature.q = l; nature.dirty = true; }
+    grade.uniforms.uTilt.value = l === 0 ? 0 : 1;
     if (grassIM) { grassIM.count = Math.floor(grassIM.userData.full * [0.35, 0.7, 1][l]); grassU.uFadeA.value = [30, 42, 55][l]; grassU.uFadeB.value = [52, 72, 95][l]; }
     renderer.shadowMap.enabled = l > 0; sun.castShadow = l > 0; bloom.enabled = l > 0;
     sun.shadow.mapSize.set(l === 2 ? 2048 : 1024, l === 2 ? 2048 : 1024); sun.shadow.map?.dispose(); sun.shadow.map = null;
