@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { hasModel, meshParts, cloneModel, propFromAsset, imposters, terrainTex } from './assets.js';
+import { hasModel, meshParts, cloneModel, propFromAsset, imposters, terrainTex, fluffTex, modelRoot } from './assets.js';
+import { bakeGrassMap, createGrass, createFlowers, fluffMaterial, createFluffForest, createFluffBushes } from './nature.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -203,16 +204,31 @@ export function createWorld(canvas) {
     const m = new THREE.Mesh(g, water.material); m.frustumCulled = false; m.renderOrder = 1; scene.add(m); return m;
   })();
 
+  /* ---- Stilisierte Natur: Grasdichte-Karte (vor dem Terrain, das sie zum Einfärben nutzt) ---- */
+  const FLUFF = hasModel('fluffOakA') && !!fluffTex.fluff_leaf;
+  const GRASS_COL = { base: '#2c6419', mid: '#6cb238', tip: '#c2ea5c', dry: '#d6cf7a' };
+  const PATHS = [[[3.2, -27], [6, -38], [3, -52], [-6, -70], [-12, -92], [-8, -120], [4, -150]], [[-3, -24], [-20, -30], [-45, -33], [-70, -40]]];
+  const grassMap = FLUFF ? bakeGrassMap({
+    terrainH, waterDist, region: [-460, -360, 460, 560], res: 768, paths: PATHS,
+    avoid: (x, z) => (Math.abs(x - MARKET.x) < 6.5 && Math.abs(z - MARKET.z) < 5.5 ? 1 : 0) + (Math.abs(x) < 2.6 && z > -26 ? 1 : 0),
+  }) : null;
+  const gCol = Object.fromEntries(Object.entries(GRASS_COL).map(([k, v]) => [k, new THREE.Color(v)]));
+
   /* ---- Terrain (in Kacheln, damit Index-Puffer < 65k Vertices bleiben) ---- */
   {
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uTime = waterU.uTime; sh.uniforms.uSunI = waterU.uSunI; sh.uniforms.uLightK = waterU.uLight;
+      if (grassMap) Object.assign(sh.uniforms, { uGMap: { value: grassMap.tex }, uGMin: { value: grassMap.min }, uGSize: { value: grassMap.size }, uGNear: { value: gCol.base.clone().lerp(gCol.mid, 0.45) }, uGFar: { value: gCol.mid.clone().lerp(gCol.tip, 0.35) }, uGDry: { value: gCol.dry } });
+      if (grassMap) sh.defines = { ...(sh.defines || {}), FLUFF_GROUND: 1 };
       sh.uniforms.tGrass = { value: terrainTex.grass }; sh.uniforms.tRock = { value: terrainTex.rock }; sh.uniforms.tSand = { value: terrainTex.sand }; sh.uniforms.tForest = { value: terrainTex.forest };
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying vec3 vWN; varying vec3 vWt; attribute vec3 aW;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix*vec4(transformed,1.0)).xyz; vWN = normal; vWt = aW;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
 varying vec3 vWPos; varying vec3 vWN; varying vec3 vWt; uniform float uTime, uSunI, uLightK; uniform sampler2D tGrass, tRock, tSand, tForest;
+#ifdef FLUFF_GROUND
+uniform sampler2D uGMap; uniform vec2 uGMin, uGSize; uniform vec3 uGNear, uGFar, uGDry;
+#endif
 float th(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
 float tn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(th(i),th(i+vec2(1,0)),f.x), mix(th(i+vec2(0,1)),th(i+vec2(1,1)),f.x), f.y); }
 float caustic(vec2 p, float t){ vec2 q=p; float v=0.0; for(int i=0;i<3;i++){ q += sin(q.yx*1.6 + t*vec2(1.1,0.9) + float(i))*0.38; v += 0.5+0.5*sin(q.x*2.4+q.y*2.0); } v/=3.0; return pow(smoothstep(0.62,1.0,v),2.5); }`)
@@ -228,14 +244,22 @@ float caustic(vec2 p, float t){ vec2 q=p; float v=0.0; for(int i=0;i<3;i++){ q +
   diffuseColor.rgb *= dn;
   float wl = 0.55 + 0.45*sin(uTime*0.55 + vWPos.x*0.045) + 0.2*sin(uTime*1.3 + vWPos.x*0.2);
   float wet = smoothstep(wl*0.7 - 0.1, wl*0.7 + 0.55, vWPos.y);
-  if (vWPos.y < 2.2) diffuseColor.rgb *= mix(0.5, 1.0, wet); }`)
+  if (vWPos.y < 2.2) diffuseColor.rgb *= mix(0.5, 1.0, wet); }
+#ifdef FLUFF_GROUND
+{ vec2 guv = (vWPos.xz - uGMin) / uGSize; vec4 gm = texture2D(uGMap, clamp(guv, 0.0, 1.0));
+  float inside = step(0.0, guv.x) * step(guv.x, 1.0) * step(0.0, guv.y) * step(guv.y, 1.0);
+  float dc = distance(vWPos.xz, cameraPosition.xz);
+  vec3 lush = mix(uGNear, uGFar, smoothstep(8.0, 75.0, dc));
+  lush = mix(lush, uGDry * 0.75, gm.b * 0.45) * (0.8 + 0.4 * tn(vWPos.xz * 0.21)) * (0.9 + 0.2 * tn(vWPos.xz * 1.7));
+  diffuseColor.rgb = mix(diffuseColor.rgb, lush, smoothstep(0.05, 0.6, gm.g) * inside * 0.92); }
+#endif`)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTime*0.8) * exp(-dep*0.28) * smoothstep(0.0,0.5,dep);
   totalEmissiveRadiance += diffuseColor.rgb * vec3(0.9,1.0,0.9) * cf * uSunI * 0.55; }`)
         .replace('#include <opaque_fragment>', `if (vWPos.y < 0.0) { float dep = -vWPos.y; outgoingLight *= exp(-vec3(0.35,0.07,0.04)*dep*0.5) ; outgoingLight = mix(outgoingLight, vec3(0.0,0.05,0.09)*uLightK, 1.0-exp(-dep*0.05)); }
 #include <opaque_fragment>`);
     };
-    const snow = V3(0.9, 0.93, 0.97), pebble = V3(0.5, 0.48, 0.44), sand = V3(0.78, 0.68, 0.48), wet = V3(0.5, 0.42, 0.3), grass = V3(0.36, 0.58, 0.12), grass2 = V3(0.46, 0.66, 0.16), rock = V3(0.36, 0.34, 0.32), sea = V3(0.55, 0.5, 0.38), c = new THREE.Color();
+    const snow = V3(0.9, 0.93, 0.97), pebble = V3(0.5, 0.48, 0.44), sand = V3(0.78, 0.68, 0.48), wet = V3(0.5, 0.42, 0.3), grass = V3(0.36, 0.58, 0.12), grass2 = V3(0.46, 0.66, 0.16), rock = FLUFF ? V3(0.46, 0.41, 0.47) : V3(0.36, 0.34, 0.32), sea = V3(0.55, 0.5, 0.38), c = new THREE.Color();
     function tile(x0, x1, z0, z1, SP) {
       const sx = Math.max(1, Math.round((x1 - x0) / SP)), sz = Math.max(1, Math.round((z1 - z0) / SP));
       const g = new THREE.PlaneGeometry(x1 - x0, z1 - z0, sx, sz); g.rotateX(-Math.PI / 2); g.translate((x0 + x1) / 2, 0, (z0 + z1) / 2);
@@ -406,6 +430,7 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
   for (let tries = 0; tries < 800 && placed < 42; tries++) {
     const x = rnd(-160, 160), z = rnd(-70, -20), i = shoreZ(x) - z, h = terrainH(x, z);
     if (i < 3.5 || i > 30 || avoid(x, z)) continue;
+    if (FLUFF) { placed++; continue; }
     if (hasModel('palm')) palmSpots.push([x, z, rnd(0.8, 1.3), rnd(0, 6.28)]); else palm(x, z, rnd(0.8, 1.3));
     placed++;
   }
@@ -607,7 +632,7 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
       { k: 'birchA', k1: 'birchA1', imp: 'SM_Birch_A_imp', S: 10.71, cy: 5.25 }, { k: 'birchB', k1: 'birchB1', imp: 'SM_Birch_B_imp', S: 10.71, cy: 5.25 },
     ];
     const trees = [];
-    for (let t = 0; t < 60000 && trees.length < 7500; t++) {
+    for (let t = 0; t < 60000 && trees.length < 7500 && !FLUFF; t++) {
       const x = rr(-620, 620), z = rr(-330, 760), h = terrainH(x, z), i = inland(x, z), onIsl = Math.hypot(x - 120, z - 150) < 70 && h > 2.5;
       if ((i < 7 && !onIsl) || h < 2 || h > 60 || nearDock(x, z) || (Math.abs(x - MARKET.x) < 7 && Math.abs(z - MARKET.z) < 7)) continue;
       if (Math.sin(x * 0.07 + z * 0.05) + Math.sin(x * 0.19 - z * 0.11) < -0.9) continue;
@@ -652,14 +677,15 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
       },
     };
     nature.update(new THREE.Vector3(0, 0, 0));
+    if (FLUFF) nature = null;
 
     /* Unterwuchs (nahe am Spielbereich) */
     const onLand = (x, z, minI = 6, hmax = 34) => { const h = terrainH(x, z), i = inland(x, z); return h > 1.6 && h < hmax && i > minI && !nearDock(x, z) ? h : null; };
     const spotsOf = (n, f) => pickN(n, n * 8, f);
-    placeParts('fern', spotsOf(900, () => { const x = rr(-190, 190), z = rr(-190, 40), h = onLand(x, z, 9, 30); return h && Math.sin(x * 0.11) * Math.cos(z * 0.09) > -0.3 ? [x, h - 0.02, z, rr(0, 6.28), rr(0.8, 1.7)] : null; }), 0.03, false, false, 0.3);
-    placeParts('shrub', spotsOf(420, () => { const x = rr(-190, 190), z = rr(-190, 40), h = onLand(x, z, 7, 30); return h ? [x, h - 0.05, z, rr(0, 6.28), rr(0.8, 1.9), rr(0.7, 1.4)] : null; }), 0.04, false, false, 0.3);
+    if (!FLUFF) placeParts('fern', spotsOf(900, () => { const x = rr(-190, 190), z = rr(-190, 40), h = onLand(x, z, 9, 30); return h && Math.sin(x * 0.11) * Math.cos(z * 0.09) > -0.3 ? [x, h - 0.02, z, rr(0, 6.28), rr(0.8, 1.7)] : null; }), 0.03, false, false, 0.3);
+    if (!FLUFF) placeParts('shrub', spotsOf(420, () => { const x = rr(-190, 190), z = rr(-190, 40), h = onLand(x, z, 7, 30); return h ? [x, h - 0.05, z, rr(0, 6.28), rr(0.8, 1.9), rr(0.7, 1.4)] : null; }), 0.04, false, false, 0.3);
     if (false) placeParts('tuft', spotsOf(5200, () => { const x = rr(-150, 150), z = rr(-120, -21), h = onLand(x, z, 4.5, 26); return h ? [x, h - 0.03, z, rr(0, 6.28), rr(0.7, 1.5), rr(0.6, 1.4), rr(-0.08, 0.08), rr(-0.08, 0.08)] : null; }), 0.08, false, false, 0.35);
-    placeParts('tuftDry', spotsOf(1500, () => { const x = rr(-130, 130), z = rr(-60, -14), i = inland(x, z), h = terrainH(x, z); return i > 0.6 && i < 7 && h > 0.5 && !nearDock(x, z) ? [x, h - 0.03, z, rr(0, 6.28), rr(0.6, 1.2), rr(0.6, 1.3)] : null; }), 0.08, false, false, 0.3);
+    if (!FLUFF) placeParts('tuftDry', spotsOf(1500, () => { const x = rr(-130, 130), z = rr(-60, -14), i = inland(x, z), h = terrainH(x, z); return i > 0.6 && i < 7 && h > 0.5 && !nearDock(x, z) ? [x, h - 0.03, z, rr(0, 6.28), rr(0.6, 1.2), rr(0.6, 1.3)] : null; }), 0.08, false, false, 0.3);
     placeParts('reed', spotsOf(1800, () => { const a = rr(0, 6.283), rad = rr(0.7, 1.1), x = LAKE.cx + Math.cos(a) * LAKE.rx * rad, z = LAKE.cz + Math.sin(a) * LAKE.rz * rad, w = waterDist(x, z); return w > -1.0 && w < 2.4 && !nearDock(x, z) && Math.abs(x) < 400 ? [x, terrainH(x, z) - 0.05, z, rr(0, 6.28), rr(0.8, 1.6), rr(0.7, 1.5)] : null; }), 0.1, true, false, 0.25);
     /* Seegras & Kelp (Unterwasser rund um den Steg) */
     const water = (x, z, a, b) => { const h = terrainH(x, z); return h < -a && h > -b ? h : null; };
@@ -667,13 +693,13 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
     placeParts('seagrassB', spotsOf(900, () => { const x = rr(-130, 130), z = rr(-14, 150), h = water(x, z, 2, 10); return h !== null ? [x, h - 0.03, z, rr(0, 6.28), rr(0.8, 1.5), rr(0.8, 1.5)] : null; }), 0.25, true, false, 0.3);
     placeParts('kelp', spotsOf(320, () => { const x = rr(-130, 130), z = rr(0, 150), h = water(x, z, 4, 15); return h !== null && Math.sin(x * 0.05 + z * 0.04) > 0 ? [x, h - 0.03, z, rr(0, 6.28), rr(0.9, 1.5), rr(0.8, 1.7)] : null; }), 0.3, true, false, 0.3);
     /* Felswände an steilen Hängen */
-    placeParts('cliffA', spotsOf(34, () => { const x = rr(-420, 420), z = rr(-330, 560), h = terrainH(x, z), e = 3, g = Math.hypot(terrainH(x + e, z) - terrainH(x - e, z), terrainH(x, z + e) - terrainH(x, z - e)) / (2 * e); return h > 6 && h < 70 && g > 0.7 && !nearDock(x, z) ? [x, h - 0.6, z, rr(0, 6.28), rr(0.9, 2.4), rr(0.7, 1.6)] : null; }), 0.0, false, false, 0.2);
-    placeParts('cliffB', spotsOf(40, () => { const x = rr(-420, 420), z = rr(-330, 560), h = terrainH(x, z), e = 3, g = Math.hypot(terrainH(x + e, z) - terrainH(x - e, z), terrainH(x, z + e) - terrainH(x, z - e)) / (2 * e); return h > 3 && h < 60 && g > 0.55 && !nearDock(x, z) ? [x, h - 0.5, z, rr(0, 6.28), rr(0.7, 1.7), rr(0.5, 1.2)] : null; }), 0.0, false, false, 0.2);
+    if (!FLUFF) placeParts('cliffA', spotsOf(34, () => { const x = rr(-420, 420), z = rr(-330, 560), h = terrainH(x, z), e = 3, g = Math.hypot(terrainH(x + e, z) - terrainH(x - e, z), terrainH(x, z + e) - terrainH(x, z - e)) / (2 * e); return h > 6 && h < 70 && g > 0.7 && !nearDock(x, z) ? [x, h - 0.6, z, rr(0, 6.28), rr(0.9, 2.4), rr(0.7, 1.6)] : null; }), 0.0, false, false, 0.2);
+    if (!FLUFF) placeParts('cliffB', spotsOf(40, () => { const x = rr(-420, 420), z = rr(-330, 560), h = terrainH(x, z), e = 3, g = Math.hypot(terrainH(x + e, z) - terrainH(x - e, z), terrainH(x, z + e) - terrainH(x, z - e)) / (2 * e); return h > 3 && h < 60 && g > 0.55 && !nearDock(x, z) ? [x, h - 0.5, z, rr(0, 6.28), rr(0.7, 1.7), rr(0.5, 1.2)] : null; }), 0.0, false, false, 0.2);
   }
 
   /* ---- Cozy-Gras: dichte, weiche Büschel mit Farbverlauf, Wind, Ausblenden in der Ferne, Platt-Treten ---- */
   const grassU = { uTime: waterU.uTime, uPl: { value: new THREE.Vector3(0, -999, 0) }, uFadeA: { value: 55 }, uFadeB: { value: 95 } };
-  {
+  if (!FLUFF) {
     // Büschel: 5 gebogene, spitz zulaufende Halme, Farbverlauf dunkel -> leuchtend limettengrün
     const base = new THREE.Color(0.10, 0.30, 0.04), mid = new THREE.Color(0.30, 0.62, 0.08), tip = new THREE.Color(0.68, 0.92, 0.20);
     const P = [], C = [], Nn = [];
@@ -723,6 +749,69 @@ if (vWPos.y < 0.0) { float dep = -vWPos.y; float cf = caustic(vWPos.xz*0.85, uTi
     }
     im.count = n; im.frustumCulled = false; im.receiveShadow = true; worldGroup.add(im);
     grassIM = im; grassIM.userData.full = n;
+  }
+  /* ---- Stilisierte Welt: GPU-Grasfeld, Wiesenblumen, Fluff-Bäume & -Büsche ---- */
+  let fluff = null;
+  if (FLUFF) {
+    const shared = { uTime: waterU.uTime, uWind: { value: new THREE.Vector2(0.8, 0.45) }, uPl: grassU.uPl, uSunDir: waterU.uSunDir, uSunColor: waterU.uSunColor, uSunI: waterU.uSunI };
+    const grass = createGrass({ map: grassMap, shared, colors: GRASS_COL });
+    grass.meshes.forEach((m) => worldGroup.add(m));
+    const flowers = createFlowers({ map: grassMap, shared });
+    worldGroup.add(flowers.mesh);
+    // Baumtypen aus den Blender-Modellen: Stamm-Meshes + Kronen-Blobs (glTF-Extras)
+    const leafTex = fluffTex.fluff_leaf, needleTex = fluffTex.fluff_needle || leafTex;
+    const PAL = {
+      oak: { tex: leafTex, lit: '#a6dc4c', shadow: '#2f6b38', top: '#e2f48a', trans: 0.6 },
+      oak2: { tex: leafTex, lit: '#c4dc4a', shadow: '#3f6a2c', top: '#f4e98a', trans: 0.6 },
+      pine: { tex: needleTex, lit: '#55a24c', shadow: '#1c4838', top: '#9acd6e', trans: 0.35 },
+      bush: { tex: leafTex, lit: '#8fd04a', shadow: '#2a6236', top: '#d4f07a', trans: 0.6 },
+    };
+    const mats = {}; for (const [k, P] of Object.entries(PAL)) mats[k] = fluffMaterial({ ...P, shared });
+    function treeType(key, pal) {
+      const root = modelRoot(key); if (!root) return null;
+      root.updateWorldMatrix(true, true);
+      let blobs = null, crown = null, M = null;
+      root.traverse((o) => { if (!blobs && o.userData && o.userData.blobs) { blobs = typeof o.userData.blobs === 'string' ? JSON.parse(o.userData.blobs) : o.userData.blobs; crown = typeof o.userData.crown === 'string' ? JSON.parse(o.userData.crown) : o.userData.crown; M = o.matrixWorld; } });
+      if (!blobs) return null;
+      const v = new THREE.Vector3(), sc = new THREE.Vector3().setFromMatrixScale(M);
+      blobs = blobs.map(([x, y, z, r, sy]) => { v.set(x, y, z).applyMatrix4(M); return [v.x, v.y, v.z, r * sc.x, sy]; });
+      crown = crown ? v.set(...crown).applyMatrix4(M).toArray() : blobs.reduce((a, b) => [a[0] + b[0] / blobs.length, a[1] + b[1] / blobs.length, a[2] + b[2] / blobs.length], [0, 0, 0]);
+      return { trunkParts: meshParts(key), blobs, crown, mat: mats[pal].material, depth: mats[pal].depth };
+    }
+    const TT = [['fluffOakA', 'oak'], ['fluffOakB', 'oak2'], ['fluffRound', 'oak'], ['fluffPineA', 'pine'], ['fluffPineB', 'pine']].map(([k, p]) => treeType(k, p));
+    if (TT.every(Boolean)) {
+      const trees = [], tints = [[1, 1, 1], [1.08, 1.02, 0.86], [0.9, 1.0, 0.95], [1.05, 0.96, 0.8], [0.95, 1.06, 1.0]];
+      const onPath = (x, z) => PATHS.some((p) => p.some(([px, pz]) => Math.hypot(x - px, z - pz) < 7));
+      for (let t = 0; t < 70000 && trees.length < 6500; t++) {
+        const x = rr(-640, 640), z = rr(-340, 780), h = terrainH(x, z), i = inland(x, z), onIsl = Math.hypot(x - 120, z - 150) < 70 && h > 2.5;
+        if ((i < 8 && !onIsl) || h < 2 || h > 62 || nearDock(x, z) || onPath(x, z) || (Math.abs(x - MARKET.x) < 9 && Math.abs(z - MARKET.z) < 9)) continue;
+        // Wald in Gruppen (Haine) mit offenen Lichtungen, nahe am Spielbereich lichter
+        const grove = Math.sin(x * 0.045 + z * 0.032) + Math.sin(x * 0.11 - z * 0.08) * 0.6 + Math.sin(z * 0.15 + 2) * 0.3;
+        const nearSpawn = Math.hypot(x, z + 30) < 70;
+        if (grove < (nearSpawn ? 0.35 : -0.6)) continue;
+        const conifer = Math.random() < smooth(14, 34, h) * 0.85 + 0.12;
+        const type = conifer ? (Math.random() < 0.55 ? 3 : 4) : [0, 1, 2][Math.floor(Math.random() * 3)];
+        const sc = conifer ? rr(0.75, 1.35) * (h > 44 ? 0.75 : 1) : rr(0.8, 1.35);
+        const tn = tints[Math.floor(Math.random() * tints.length)], j = rr(0.9, 1.1);
+        trees.push({ x, y: h - 0.12, z, ry: rr(0, 6.28), sc, sy: rr(0.9, 1.12), type, tint: [tn[0] * j, tn[1] * j, tn[2] * j] });
+      }
+      // nach Entfernung zum Spawn sortiert -> niedrige Qualität kappt nur die fernen Bäume
+      trees.sort((a, b) => Math.hypot(a.x, a.z + 20) - Math.hypot(b.x, b.z + 20));
+      const forest = createFluffForest({ types: TT, trees, parent: worldGroup });
+      forest.update(new THREE.Vector3(0, 0, -20));
+      const BT = [['fluffBushA', 'bush'], ['fluffBushB', 'bush']].map(([k, p]) => treeType(k, p)).filter(Boolean);
+      const spots = [];
+      for (let t = 0; t < 30000 && spots.length < 900; t++) {
+        const x = rr(-260, 260), z = rr(-260, 80), h = terrainH(x, z), i = inland(x, z);
+        const sl = Math.hypot(terrainH(x + 1.5, z) - terrainH(x - 1.5, z), terrainH(x, z + 1.5) - terrainH(x, z - 1.5)) / 3;
+        if (sl > 0.55 || i < 5 || h < 1.2 || h > 34 || nearDock(x, z) || onPath(x, z) || (Math.abs(x - MARKET.x) < 8 && Math.abs(z - MARKET.z) < 7)) continue;
+        if (Math.sin(x * 0.07 + 1) * Math.cos(z * 0.06) < -0.1) continue;
+        const tn = tints[Math.floor(Math.random() * 3)];
+        spots.push({ x, y: h - 0.15 - sl * 0.8, z, ry: rr(0, 6.28), sc: rr(0.6, 1.4), type: Math.random() < 0.5 ? 0 : 1, tint: tn });
+      }
+      if (BT.length) createFluffBushes({ types: BT, spots: spots.map((s) => ({ ...s, type: s.type % BT.length })), parent: worldGroup });
+      fluff = { grass, flowers, forest };
+    } else fluff = { grass, flowers, forest: null };
   }
   // Schaumringe um die Pfähle (Wellen brechen sich an den Stützen)
   const pileFoam = [];
@@ -871,6 +960,7 @@ void main(){
     renderer.setPixelRatio(l === 2 ? Math.min(devicePixelRatio || 1, 2) : l === 1 ? 1 : 0.75);
     if (pineIM) pineIM.count = Math.floor(pineIM.userData.full * (l === 0 ? 0.4 : l === 1 ? 0.75 : 1));
     if (nature) { nature.q = l; nature.dirty = true; }
+    if (fluff) { fluff.grass.setQuality(l); fluff.flowers.setQuality(l); if (fluff.forest) { fluff.forest.q = l; fluff.forest.dirty = true; } }
     grade.uniforms.uTilt.value = l === 0 ? 0 : 1;
     if (grassIM) { grassIM.count = Math.floor(grassIM.userData.full * [0.35, 0.7, 1][l]); grassU.uFadeA.value = [30, 42, 55][l]; grassU.uFadeB.value = [52, 72, 95][l]; }
     renderer.shadowMap.enabled = l > 0; sun.castShadow = l > 0; bloom.enabled = l > 0;
@@ -884,6 +974,7 @@ void main(){
   function update(dt, focus) {
     clock += dt; waterU.uTime.value = clock;
     if (nature) nature.update(camera.position);
+    if (fluff && fluff.forest) fluff.forest.update(camera.position);
     if (focus) grassU.uPl.value.set(focus.x, focus.y ?? 0, focus.z);
     // Wasser folgt der Kamera (gerastert auf Gitterweite)
     const cell = 640 / 512;

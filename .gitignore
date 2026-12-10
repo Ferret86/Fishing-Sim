@@ -3,6 +3,6 @@ node_modules
 .DS_Store
 
 # Rohdaten der Blender-Pipeline (regenerierbar, siehe blender/README.md)
-assets/
+/assets/
 blender/textures/
 blender/previews/

@@ -18,6 +18,7 @@ const FILES = {
   pineA: 'SM_Pine_A', pineA1: 'SM_Pine_A_LOD1', pineB: 'SM_Pine_B', pineB1: 'SM_Pine_B_LOD1', birchA: 'SM_Birch_A', birchA1: 'SM_Birch_A_LOD1', birchB: 'SM_Birch_B', birchB1: 'SM_Birch_B_LOD1',
   shrub: 'SM_Shrub', fern: 'SM_Fern', tuft: 'SM_GrassTuft', tuftDry: 'SM_GrassDry', reed: 'SM_Reed', seagrassA: 'SM_Seagrass_A', seagrassB: 'SM_Seagrass_B', kelp: 'SM_Kelp', cliffA: 'SM_Cliff_A', cliffB: 'SM_Cliff_B',
   angler: 'SM_Angler', rod: 'SM_FishingRod',
+  fluffOakA: 'SM_Fluff_Oak_A', fluffOakB: 'SM_Fluff_Oak_B', fluffRound: 'SM_Fluff_Round', fluffPineA: 'SM_Fluff_Pine_A', fluffPineB: 'SM_Fluff_Pine_B', fluffBushA: 'SM_Fluff_Bush_A', fluffBushB: 'SM_Fluff_Bush_B',
   pebble: 'SM_Pebble', driftwood: 'SM_Driftwood', crate: 'SM_Crate', barrel: 'SM_Barrel', stall: 'SM_FishStall', lamp: 'SM_LampPost',
 };
 for (const [k, v] of Object.entries(FISH_FILES)) FILES['fish_' + k] = `SM_Fish_${v}_LOD2`;
@@ -35,10 +36,15 @@ const loadImp = (name) => new Promise((res) => texLoader.load(BASE + name + '.we
 export const terrainTex = {};
 const loadTer = (n) => new Promise((res) => texLoader.load('/assets/tex/ter_' + n + '.jpg', (t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; terrainTex[n] = t; res(); }, undefined, () => res()));
 
+export const fluffTex = {};
+const loadFluff = (n) => new Promise((res) => texLoader.load('/assets/tex/' + n + '.webp', (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; fluffTex[n] = t; res(); }, undefined, () => res()));
+/** Root-Objekt eines Modells (für userData/Extras) */
+export const modelRoot = (k) => cache.get(k) || null;
+
 /** Lädt alles (parallel). Wirft nie. */
 export async function loadAssets(keys = Object.keys(FILES), onProgress) {
   let n = 0;
-  await Promise.all([...['SM_Pine_A', 'SM_Pine_B', 'SM_Birch_A', 'SM_Birch_B'].flatMap((b) => [0, 1].map((i) => loadImp(`${b}_imp_${i}`))), ...['grass', 'rock', 'sand', 'forest'].map(loadTer)]);
+  await Promise.all([...['SM_Pine_A', 'SM_Pine_B', 'SM_Birch_A', 'SM_Birch_B'].flatMap((b) => [0, 1].map((i) => loadImp(`${b}_imp_${i}`))), ...['grass', 'rock', 'sand', 'forest'].map(loadTer), ...['fluff_leaf', 'fluff_needle'].map(loadFluff)]);
   await Promise.all(keys.map((k) => load(k).then(() => onProgress && onProgress(++n / keys.length))));
 }
 export const hasModel = (k) => cache.has(k);
